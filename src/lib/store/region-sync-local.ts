@@ -1,15 +1,11 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { BaseRegionSyncStore, type RegionSyncRecord } from "./region-sync";
+import { BaseRegionSyncStore, sameRegionSyncState, type RegionSyncRecord } from "./region-sync";
 
 interface RegionSyncFile {
   version: 1;
   updatedAt: string;
   regions: Record<string, RegionSyncRecord>;
-}
-
-function sameRecord(a: RegionSyncRecord | null, b: RegionSyncRecord | null): boolean {
-  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
 /**
@@ -81,10 +77,18 @@ export class LocalRegionSyncStore extends BaseRegionSyncStore {
   ): Promise<boolean> {
     return this.enqueue(async () => {
       const store = await this.load();
-      if (!sameRecord(store[sigunguCd] ?? null, expected)) return false;
+      if (!sameRegionSyncState(store[sigunguCd] ?? null, expected)) return false;
       store[sigunguCd] = next;
       await this.persist();
       return true;
+    });
+  }
+
+  protected async put(sigunguCd: string, next: RegionSyncRecord): Promise<void> {
+    await this.enqueue(async () => {
+      const store = await this.load();
+      store[sigunguCd] = next;
+      await this.persist();
     });
   }
 
@@ -109,9 +113,13 @@ export class MemoryRegionSyncStore extends BaseRegionSyncStore {
     next: RegionSyncRecord,
     expected: RegionSyncRecord | null,
   ): Promise<boolean> {
-    if (!sameRecord(this.regions.get(sigunguCd) ?? null, expected)) return false;
+    if (!sameRegionSyncState(this.regions.get(sigunguCd) ?? null, expected)) return false;
     this.regions.set(sigunguCd, next);
     return true;
+  }
+
+  protected async put(sigunguCd: string, next: RegionSyncRecord): Promise<void> {
+    this.regions.set(sigunguCd, next);
   }
 
   async get(sigunguCd: string): Promise<RegionSyncRecord | null> {

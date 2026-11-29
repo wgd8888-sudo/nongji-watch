@@ -6,6 +6,18 @@ import {
 } from "../store/region-sync";
 import { MemoryRegionSyncStore } from "../store/region-sync-local";
 
+/**
+ * Firestore REST 는 문서 필드를 알파벳 순으로 돌려준다.
+ * 필드 순서가 달라도 complete 기록이 확실히 저장되는지 확인하는 저장소.
+ */
+class ReorderingRegionSyncStore extends MemoryRegionSyncStore {
+  async get(sigunguCd: string): Promise<RegionSyncRecord | null> {
+    const record = await super.get(sigunguCd);
+    if (!record) return null;
+    return Object.fromEntries(Object.entries(record).reverse()) as unknown as RegionSyncRecord;
+  }
+}
+
 const TTL = 24 * 60 * 60 * 1000;
 const LOCK = 3 * 60 * 1000;
 
@@ -138,6 +150,37 @@ describe("메모리 시군구 캐시 (24시간 캐시 · 동시 실행 락)", ()
     const saved = await store.get("43750");
     expect(saved?.status).toBe("failed");
     expect(saved?.lastError).toBe("HTTP 429");
+  });
+
+  it("필드 순서가 달라도 수집 완료 기록을 반드시 남긴다 (Firestore 필드 정렬 대응)", async () => {
+    const store = new ReorderingRegionSyncStore(TTL, LOCK);
+    const now = new Date("2026-11-30T00:00:00Z");
+    await store.acquire({ sigunguCd: "43770", regionName: "음성군", runId: "run-1", now });
+    await store.complete({ sigunguCd: "43770", regionName: "음성군", runId: "run-1", now, candidateCount: 42 });
+
+    const saved = await store.get("43770");
+    expect(saved?.status).toBe("completed");
+    expect(saved?.candidateCount).toBe(42);
+    expect(saved?.lastSyncedAt).toBe(now.toISOString());
+
+    const next = await store.acquire({
+      sigunguCd: "43770",
+      regionName: "음성군",
+      runId: "run-2",
+      now: new Date("2026-11-30T01:00:00Z"),
+    });
+    expect(next.decision).toBe("cached");
+  });
+
+  it("다른 실행이 소유한 기록은 덮어쓰지 않는다", async () => {
+    const store = new MemoryRegionSyncStore(TTL, LOCK);
+    const now = new Date("2026-11-30T00:00:00Z");
+    await store.acquire({ sigunguCd: "43770", regionName: "음성군", runId: "run-1", now });
+    // 소유자가 아닌 실행의 완료 기록은 반영되지 않는다.
+    await store.complete({ sigunguCd: "43770", regionName: "음성군", runId: "run-other", now, candidateCount: 9 });
+    const saved = await store.get("43770");
+    expect(saved?.status).toBe("running");
+    expect(saved?.candidateCount).toBe(0);
   });
 
   it("가장 이른 다음 갱신 시각을 고른다", () => {

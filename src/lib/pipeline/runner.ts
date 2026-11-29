@@ -267,7 +267,9 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
         ? "partial"
         : "ok",
     outcome.executed.length === 0
-      ? `${outcome.decisions.length}개 시군구 모두 최근 ${regionSyncTtlHours(ttlMs)}시간 내 수집 완료 — 외부 API를 호출하지 않았습니다`
+      ? `${outcome.decisions.length}개 시군구 모두 건너뜀 — 외부 API를 호출하지 않았습니다 (캐시 ${outcome.cached.length}곳${
+          outcome.skipped.length > 0 ? ` · 진행 중/대기 ${outcome.skipped.length}곳` : ""
+        })`
       : `수집 ${outcome.executed.length}곳 · 캐시 ${outcome.cached.length}곳 — 시군구당 ${regionSyncTtlHours(ttlMs)}시간 1회 제한`,
     outcome.executed.length,
     cacheStarted,

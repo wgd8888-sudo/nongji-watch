@@ -1,6 +1,6 @@
 import { HttpError, requestWithRetry } from "../http";
 import { decodeFields, encodeFields, type FirestoreValue } from "./firestore";
-import { BaseRegionSyncStore, type RegionSyncRecord } from "./region-sync";
+import { BaseRegionSyncStore, sameRegionSyncState, type RegionSyncRecord } from "./region-sync";
 
 interface FirestoreDocument {
   name?: string;
@@ -108,6 +108,43 @@ export class FirestoreRegionSyncStore extends BaseRegionSyncStore {
     });
   }
 
+  private writeBody(
+    sigunguCd: string,
+    record: RegionSyncRecord,
+    precondition?: { exists: boolean } | { updateTime: string },
+  ) {
+    return {
+      writes: [
+        {
+          update: {
+            name: this.documentName(sigunguCd),
+            fields: encodeFields({
+              ...(record as unknown as Record<string, unknown>),
+              ...(this.fallbackActive ? { recordType: "region_sync", id: `_region_sync_${sigunguCd}` } : {}),
+            }),
+          },
+          ...(precondition ? { currentDocument: precondition } : {}),
+        },
+      ],
+    };
+  }
+
+  private commitDocument(sigunguCd: string, body: unknown): Promise<void> {
+    return this.withFallback(async () => {
+      await requestWithRetry(
+        `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+          this.projectId,
+        )}/databases/(default)/documents:commit?key=${encodeURIComponent(this.apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+        { timeoutMs: 8000, retries: 1 },
+      );
+    });
+  }
+
   /** 사전조건(문서 없음 / updateTime 일치)이 맞을 때만 쓴다. 충돌이면 false. */
   private writeWithPrecondition(
     sigunguCd: string,
@@ -116,32 +153,7 @@ export class FirestoreRegionSyncStore extends BaseRegionSyncStore {
   ): Promise<boolean> {
     return this.withFallback(async () => {
       try {
-        await requestWithRetry(
-          `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-            this.projectId,
-          )}/databases/(default)/documents:commit?key=${encodeURIComponent(this.apiKey)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              writes: [
-                {
-                  update: {
-                    name: this.documentName(sigunguCd),
-                    fields: encodeFields({
-                      ...(record as unknown as Record<string, unknown>),
-                      ...(this.fallbackActive
-                        ? { recordType: "region_sync", id: `_region_sync_${sigunguCd}` }
-                        : {}),
-                    }),
-                  },
-                  currentDocument: precondition,
-                },
-              ],
-            }),
-          },
-          { timeoutMs: 8000, retries: 1 },
-        );
+        await this.commitDocument(sigunguCd, this.writeBody(sigunguCd, record, precondition));
         return true;
       } catch (error) {
         // 400 FAILED_PRECONDITION / 409 ABORTED = 다른 요청이 먼저 상태를 바꿈
@@ -162,8 +174,12 @@ export class FirestoreRegionSyncStore extends BaseRegionSyncStore {
 
     const current = await this.readDocument(sigunguCd);
     if (!current) return this.writeWithPrecondition(sigunguCd, next, { exists: false });
-    if (JSON.stringify(current.record) !== JSON.stringify(expected)) return false;
+    if (!sameRegionSyncState(current.record, expected)) return false;
     return this.writeWithPrecondition(sigunguCd, next, { updateTime: current.updateTime });
+  }
+
+  protected async put(sigunguCd: string, next: RegionSyncRecord): Promise<void> {
+    await this.commitDocument(sigunguCd, this.writeBody(sigunguCd, next));
   }
 
   async get(sigunguCd: string): Promise<RegionSyncRecord | null> {

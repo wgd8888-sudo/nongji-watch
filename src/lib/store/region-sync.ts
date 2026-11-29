@@ -39,6 +39,21 @@ export interface RegionSyncRecord {
 /** acquired = 이번 실행에서 실제 수집, 나머지는 외부 API 호출 없이 건너뜀 */
 export type RegionDecision = "acquired" | "cached" | "running" | "cooldown" | "error";
 
+/**
+ * 두 기록이 같은 상태인지 비교한다.
+ * Firestore REST 는 문서 필드를 알파벳 순으로 돌려주므로 객체 전체 JSON 비교는 쓸 수 없다.
+ * 동시성 판단에 필요한 필드만 본다.
+ */
+export function sameRegionSyncState(a: RegionSyncRecord | null, b: RegionSyncRecord | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.status === b.status &&
+    a.lastRunId === b.lastRunId &&
+    a.updatedAt === b.updatedAt &&
+    a.startedAt === b.startedAt
+  );
+}
+
 export interface RegionAcquireInput {
   sigunguCd: string;
   regionName: string;
@@ -218,8 +233,28 @@ export abstract class BaseRegionSyncStore implements RegionSyncStore {
     expected: RegionSyncRecord | null,
   ): Promise<boolean>;
 
+  /** 사전조건 없이 덮어쓴다 (자기 실행의 완료/실패 기록용). */
+  protected abstract put(sigunguCd: string, next: RegionSyncRecord): Promise<void>;
+
   abstract get(sigunguCd: string): Promise<RegionSyncRecord | null>;
   abstract list(): Promise<RegionSyncRecord[]>;
+
+  /**
+   * complete/fail 기록을 확실히 남긴다.
+   * 비교 후 쓰기가 (필드 순서 등 사소한 차이로) 거절되면, 이 실행이 아직 소유자일 때만 덮어쓴다.
+   */
+  private async saveOwned(record: RegionSyncRecord, runId: string): Promise<void> {
+    const current = await this.get(record.sigunguCd);
+    // 다른 실행이 이미 상태를 바꿨으면 그 기록을 덮어쓰지 않는다.
+    if (current && current.lastRunId !== runId) return;
+
+    const written = await this.putIfUnchanged(record.sigunguCd, record, current);
+    if (written) return;
+    const latest = await this.get(record.sigunguCd);
+    if (!latest || latest.lastRunId === runId) {
+      await this.put(record.sigunguCd, record);
+    }
+  }
 
   async acquire(input: RegionAcquireInput): Promise<RegionAcquireResult> {
     const now = input.now ?? new Date();
@@ -304,7 +339,7 @@ export abstract class BaseRegionSyncStore implements RegionSyncStore {
       dongs: input.dongs ?? current?.dongs,
       dongSource: input.dongSource ?? current?.dongSource,
     };
-    await this.putIfUnchanged(input.sigunguCd, record, current);
+    await this.saveOwned(record, input.runId);
     return record;
   }
 
@@ -328,7 +363,7 @@ export abstract class BaseRegionSyncStore implements RegionSyncStore {
       dongs: current?.dongs,
       dongSource: current?.dongSource,
     };
-    await this.putIfUnchanged(input.sigunguCd, record, current);
+    await this.saveOwned(record, input.runId);
     return record;
   }
 }
