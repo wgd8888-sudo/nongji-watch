@@ -91,7 +91,7 @@ export class NaverPoiProvider implements PoiProviderAdapter {
   readonly name = "네이버 지도";
   readonly live = true;
   readonly mode: NaverMode;
-  private readonly limiter = new RateLimiter(150);
+  private readonly limiter = new RateLimiter(60);
 
   constructor(
     private readonly clientId: string,

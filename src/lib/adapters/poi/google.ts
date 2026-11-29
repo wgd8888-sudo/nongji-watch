@@ -26,7 +26,7 @@ export class GooglePoiProvider implements PoiProviderAdapter {
   readonly provider = "google" as const;
   readonly name = "구글 지도";
   readonly live = true;
-  private readonly limiter = new RateLimiter(200);
+  private readonly limiter = new RateLimiter(80);
 
   constructor(private readonly apiKey: string) {}
 

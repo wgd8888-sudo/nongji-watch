@@ -19,9 +19,9 @@ function candidate(id: string, overrides: Partial<Candidate> = {}): Candidate {
   return {
     id,
     pnu: id.length === 19 ? id : null,
-    sigunguCode: "43720",
+    sigunguCode: "43750",
     sigunguName: "진천군",
-    legalDongCode: "4372025000",
+    legalDongCode: "4375025000",
     legalDongName: "성석리",
     jibun: "412-3",
     address: "충청북도 진천군 성석리 412-3",
@@ -65,7 +65,7 @@ afterEach(async () => {
 describe("로컬 JSON 저장소 (UPSERT)", () => {
   it("같은 PNU는 중복 저장하지 않고 갱신한다", async () => {
     const store = new LocalJsonStore(tempPath());
-    const pnu = "4372025000104120003";
+    const pnu = "4375025000104120003";
 
     const first = await store.upsert([candidate(pnu)]);
     expect(first).toEqual({ inserted: 1, updated: 0, total: 1 });
@@ -89,7 +89,7 @@ describe("로컬 JSON 저장소 (UPSERT)", () => {
 
   it("최초 수집 시각을 보존하고 누적 횟수를 증가시킨다", async () => {
     const store = new LocalJsonStore(tempPath());
-    const pnu = "4372025000104120003";
+    const pnu = "4375025000104120003";
 
     await store.upsert([candidate(pnu, { firstSeenAt: "2026-11-01T00:00:00.000Z", seenCount: 1 })]);
     await store.upsert([candidate(pnu, { firstSeenAt: "2026-11-30T00:00:00.000Z", seenCount: 1 })]);
@@ -101,7 +101,7 @@ describe("로컬 JSON 저장소 (UPSERT)", () => {
 
   it("파일에 영속화되어 새 인스턴스에서도 읽힌다", async () => {
     const file = tempPath();
-    const pnu = "4372025000104120003";
+    const pnu = "4375025000104120003";
     await new LocalJsonStore(file).upsert([candidate(pnu)]);
 
     const reopened = new LocalJsonStore(file);
@@ -113,9 +113,9 @@ describe("로컬 JSON 저장소 (UPSERT)", () => {
   it("점수 내림차순으로 정렬해 돌려준다", async () => {
     const store = new LocalJsonStore(tempPath());
     await store.upsert([
-      candidate("4372025000100010001", { score: { score: 30, grade: "low", factors: [] } }),
-      candidate("4372025000100020002", { score: { score: 92, grade: "high", factors: [] } }),
-      candidate("4372025000100030003", { score: { score: 55, grade: "medium", factors: [] } }),
+      candidate("4375025000100010001", { score: { score: 30, grade: "low", factors: [] } }),
+      candidate("4375025000100020002", { score: { score: 92, grade: "high", factors: [] } }),
+      candidate("4375025000100030003", { score: { score: 55, grade: "medium", factors: [] } }),
     ]);
     const all = await store.list();
     expect(all.map((c) => c.score.score)).toEqual([92, 55, 30]);
@@ -123,17 +123,17 @@ describe("로컬 JSON 저장소 (UPSERT)", () => {
 
   it("clear로 전체 삭제한다", async () => {
     const store = new LocalJsonStore(tempPath());
-    await store.upsert([candidate("4372025000100010001"), candidate("4372025000100020002")]);
+    await store.upsert([candidate("4375025000100010001"), candidate("4375025000100020002")]);
     expect(await store.clear()).toBe(2);
     expect(await store.list()).toHaveLength(0);
   });
 
   it("mergeCandidate는 기존 최초 시각을 유지한다", () => {
-    const existing = candidate("4372025000100010001", {
+    const existing = candidate("4375025000100010001", {
       firstSeenAt: "2026-01-01T00:00:00.000Z",
       seenCount: 3,
     });
-    const incoming = candidate("4372025000100010001", {
+    const incoming = candidate("4375025000100010001", {
       firstSeenAt: "2026-12-01T00:00:00.000Z",
       seenCount: 1,
     });

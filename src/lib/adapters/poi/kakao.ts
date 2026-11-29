@@ -26,7 +26,7 @@ export class KakaoPoiProvider implements PoiProviderAdapter {
   readonly provider = "kakao" as const;
   readonly name = "카카오맵";
   readonly live = true;
-  private readonly limiter = new RateLimiter(150);
+  private readonly limiter = new RateLimiter(60);
 
   constructor(private readonly restApiKey: string) {}
 

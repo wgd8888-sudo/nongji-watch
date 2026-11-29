@@ -16,11 +16,19 @@ import { scoreCandidate } from "../scoring";
 import { createStore } from "../store";
 import { LocalJsonStore } from "../store/local";
 import { findRegion } from "../config/regions";
+import { mapWithConcurrency } from "../async";
 import type { BuildingRecord, PoiSummary } from "../types";
 
 const MAX_CANDIDATES_PER_RUN = 150;
 /** 실행당 건축물대장 상세 조회 상한 (호출 한도 보호) */
-const MAX_REGISTER_CHECKS = 60;
+const MAX_REGISTER_CHECKS = 40;
+/** 외부 호출 동시 실행 수 (공공데이터·지도 API 모두 6 이하로 유지) */
+const IO_CONCURRENCY = 6;
+/**
+ * 함수 전체 시간 예산. Vercel Hobby는 함수 실행이 최대 60초이므로,
+ * 예산을 넘기면 남은 상세 검증을 건너뛰고 수집·저장된 결과로 정상 응답한다(504 방지).
+ */
+const DEFAULT_TIME_BUDGET_MS = 50000;
 
 export interface RunDeps {
   adapters?: AdapterBundle;
@@ -136,6 +144,10 @@ function pickDataMode(statuses: DataStatus[]): RunSummary["dataMode"] {
 export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: RunDeps = {}): Promise<RunSummary> {
   const nowFn = deps.now ?? (() => new Date());
   const startedAtDate = nowFn();
+  const startedMs = Date.now();
+  const budgetMs = Number(process.env.PIPELINE_TIME_BUDGET_MS ?? DEFAULT_TIME_BUDGET_MS);
+  const deadline = startedMs + (Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : DEFAULT_TIME_BUDGET_MS);
+  const remainingMs = () => deadline - Date.now();
   const runId = newRunId(startedAtDate);
   const options = normalizeOptions(rawOptions);
   const range = resolveDateRange(options.baseDate, options.months);
@@ -229,6 +241,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
         `소스: ${collected.message.includes("목업") ? "목업" : adapters.buildings.name}`,
         `기간: ${range.from} ~ ${range.to}`,
         `지역: ${context.regions.map((r) => (r.sido ? `${r.sido} ${r.name}` : r.name)).join(", ") || targetRegions.join(", ")}`,
+        ...(collected.details ?? []),
       ],
     );
   } catch (error) {
@@ -249,28 +262,41 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
   for (const record of inScope) {
     const pnu = ensurePnu(record);
     const key = pnu ?? `${record.sigunguCode}-${record.sourceId}`;
-    if (!deduped.has(key)) deduped.set(key, { ...record, pnu });
+    const existing = deduped.get(key);
+    if (!existing) {
+      deduped.set(key, { ...record, pnu });
+      continue;
+    }
+    // 같은 필지에 허가·신고·사용승인 등 여러 건이 오면 정보가 많은 쪽(대지면적·허가)을 남긴다.
+    const better =
+      record.platAreaM2 > existing.platAreaM2 ||
+      (record.permitType === "허가" && existing.permitType !== "허가");
+    if (better) deduped.set(key, { ...record, pnu });
   }
 
   const dedupedList = [...deduped.values()];
 
   // 건축물대장 교차 확인(면적·용도 보강) — 인허가 신고값과 대장값이 다를 수 있다.
-  const registerLimit = adapters.buildings.live ? MAX_REGISTER_CHECKS : 0;
+  // 후보가 많아도 시간 예산 안에서만 병렬로 확인한다.
+  const registerLimit = adapters.buildings.live ? Math.min(MAX_REGISTER_CHECKS, dedupedList.length) : 0;
   let registerChecked = 0;
   let registerFailed = 0;
-  for (const record of dedupedList.slice(0, registerLimit)) {
-    try {
-      const detail = await adapters.buildings.fetchRegisterDetail(record, context);
-      registerChecked += 1;
-      if (detail.status === "api_error") registerFailed += 1;
-      if (detail.platAreaM2) record.platAreaM2 = detail.platAreaM2;
-      if (detail.totalFloorAreaM2) record.totalFloorAreaM2 = detail.totalFloorAreaM2;
-      if (detail.buildingAreaM2) record.buildingAreaM2 = detail.buildingAreaM2;
-      if (detail.mainUseName) record.mainUseName = detail.mainUseName;
-      if (detail.detailUseName) record.detailUseName = detail.detailUseName;
-    } catch {
-      registerFailed += 1;
-    }
+  if (registerLimit > 0) {
+    await mapWithConcurrency(dedupedList.slice(0, registerLimit), IO_CONCURRENCY, async (record) => {
+      if (remainingMs() < 15000) return;
+      try {
+        const detail = await adapters.buildings.fetchRegisterDetail(record, context);
+        registerChecked += 1;
+        if (detail.status === "api_error") registerFailed += 1;
+        if (detail.platAreaM2) record.platAreaM2 = detail.platAreaM2;
+        if (detail.totalFloorAreaM2) record.totalFloorAreaM2 = detail.totalFloorAreaM2;
+        if (detail.buildingAreaM2) record.buildingAreaM2 = detail.buildingAreaM2;
+        if (detail.mainUseName) record.mainUseName = detail.mainUseName;
+        if (detail.detailUseName) record.detailUseName = detail.detailUseName;
+      } catch {
+        registerFailed += 1;
+      }
+    });
   }
 
   const { passed, rejected } = filterSmallFacilities(dedupedList, {
@@ -359,8 +385,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     }
   }
 
-  counts.withFarmland = spatialResults.filter((r) => r.farmlands.length > 0).length;
-  addStage(
+  counts.withFarmland = spatialResults.filter((r) => r.farmlands.length > 0).length;  addStage(
     "spatial",
     spatialErrors > 0 ? (spatialResults.length > 0 ? "partial" : "error") : "ok",
     `반경 ${options.radiusM}m 내 전·답·과 필지 매칭 — ${counts.withFarmland}/${spatialResults.length}건에 인접 농지 존재`,
@@ -375,27 +400,36 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
 
   // ── 4. POI 검증 ──────────────────────────────────────────
   const poiStarted = Date.now();
-  const poiResults: { record: BuildingRecord; farmlands: FarmlandParcel[]; poi: PoiSummary }[] = [];
   let poiErrors = 0;
+  let poiSkipped = 0;
 
-  for (const item of spatialResults) {
-    try {
-      const poi = await adapters.poi.verify({
-        pnu: ensurePnu(item.record),
-        buildingName: item.record.buildingName,
-        address: item.record.address,
-        jibun: item.record.jibun,
-        legalDongName: item.record.legalDongName,
-        lat: item.record.lat,
-        lng: item.record.lng,
-      });
-      if (poi.status === "api_error") poiErrors += 1;
-      poiResults.push({ ...item, poi });
-    } catch {
-      poiErrors += 1;
-      poiResults.push({ ...item, poi: emptyPoiStats() });
-    }
-  }
+  const poiResults = await mapWithConcurrency(
+    spatialResults,
+    IO_CONCURRENCY,
+    async (item): Promise<{ record: BuildingRecord; farmlands: FarmlandParcel[]; poi: PoiSummary }> => {
+      // 가장 오래 걸리는 단계이므로 남은 시간이 없으면 수동 확인으로 남긴다(응답 유실 방지).
+      if (remainingMs() < 5000) {
+        poiSkipped += 1;
+        return { ...item, poi: { ...emptyPoiStats(), status: "manual_needed" } };
+      }
+      try {
+        const poi = await adapters.poi.verify({
+          pnu: ensurePnu(item.record),
+          buildingName: item.record.buildingName,
+          address: item.record.address,
+          jibun: item.record.jibun,
+          legalDongName: item.record.legalDongName,
+          lat: item.record.lat,
+          lng: item.record.lng,
+        });
+        if (poi.status === "api_error") poiErrors += 1;
+        return { ...item, poi };
+      } catch {
+        poiErrors += 1;
+        return { ...item, poi: emptyPoiStats() };
+      }
+    },
+  );
 
   counts.poiVerified = poiResults.filter((r) => r.poi.status === "verified").length;
   addStage(
@@ -407,6 +441,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     [
       `검증 소스: ${adapters.status.poi.providers.length > 0 ? adapters.status.poi.providers.join(", ") : "목업"}`,
       ...(poiErrors > 0 ? ["일부 제공자 호출 실패 — 해당 후보는 수동 확인 대상"] : []),
+      ...(poiSkipped > 0 ? [`시간 예산 초과로 ${poiSkipped}건은 지도 검증 생략(수동 확인)`] : []),
     ],
   );
 

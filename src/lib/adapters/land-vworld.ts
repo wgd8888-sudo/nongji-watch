@@ -42,7 +42,7 @@ function asString(value: unknown): string | null {
 export class VWorldParcelSource implements ParcelSource {
   readonly name = "VWorld 연속지적도";
   readonly live = true;
-  private readonly limiter = new RateLimiter(120);
+  private readonly limiter = new RateLimiter(80);
 
   constructor(
     private readonly apiKey: string,

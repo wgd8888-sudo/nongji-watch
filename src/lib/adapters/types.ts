@@ -18,6 +18,8 @@ export interface BuildingCollectResult {
   message: string;
   /** 실제 호출에 성공한 오퍼레이션 수 */
   calls: number;
+  /** 수집 단계 상세 로그 (지역·읍면동별 건수 등) */
+  details?: string[];
 }
 
 export interface RegisterDetail {

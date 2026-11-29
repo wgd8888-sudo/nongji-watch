@@ -20,7 +20,7 @@ interface ConfigResponse {
   dataMode: "live" | "mock" | "mixed";
 }
 
-const DEFAULT_REGION_CODES = ["43720", "43730"];
+const DEFAULT_REGION_CODES = ["43750", "43770"];
 
 export function Dashboard() {
   const [candidates, setCandidates] = useState<Candidate[]>([]);

@@ -13,9 +13,9 @@ import type { BuildingRecord } from "../types";
 function record(partial: Partial<BuildingRecord>): BuildingRecord {
   return {
     sourceId: "T-1",
-    pnu: "4372025000104120003",
-    legalDongCode: "4372025000",
-    sigunguCode: "43720",
+    pnu: "4375025000104120003",
+    legalDongCode: "4375025000",
+    sigunguCode: "43750",
     legalDongName: "성석리",
     jibun: "412-3",
     address: "충청북도 진천군 성석리 412-3",
@@ -79,14 +79,14 @@ describe("소규모 근린생활시설 필터", () => {
 });
 
 describe("인접 농지 1:N 선택", () => {
-  const source = "4372025000104120003";
+  const source = "4375025000104120003";
   const parcels = [
     { pnu: source, jimok: "전", distanceM: 0, areaM2: 100 },
-    { pnu: "4372025000104130001", jimok: "전", distanceM: 12.5, areaM2: 900 },
-    { pnu: "4372025000104140002", jimok: "답", distanceM: 24, areaM2: 1200 },
-    { pnu: "4372025000104150003", jimok: "과", distanceM: 29.4, areaM2: 700 },
-    { pnu: "4372025000104160004", jimok: "대", distanceM: 10, areaM2: 300 },
-    { pnu: "4372025000104170005", jimok: "전", distanceM: 31, areaM2: 500 },
+    { pnu: "4375025000104130001", jimok: "전", distanceM: 12.5, areaM2: 900 },
+    { pnu: "4375025000104140002", jimok: "답", distanceM: 24, areaM2: 1200 },
+    { pnu: "4375025000104150003", jimok: "과", distanceM: 29.4, areaM2: 700 },
+    { pnu: "4375025000104160004", jimok: "대", distanceM: 10, areaM2: 300 },
+    { pnu: "4375025000104170005", jimok: "전", distanceM: 31, areaM2: 500 },
   ];
 
   it("자기 필지(동일 PNU)를 제외한다", () => {

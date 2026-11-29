@@ -4,6 +4,8 @@ import { fetchText } from "../http";
 import { parseXmlItems, parseXmlValue } from "../xml";
 import { parseKoreanAddress, normalizeJibun } from "../address";
 import { buildPnu, normalizePnu, parseJibun } from "../pnu";
+import { legalDongCode as makeLegalDongCode, resolveLegalDongs } from "../config/bjdong";
+import { mapWithConcurrency } from "../async";
 import type {
   BuildingCollectResult,
   BuildingSource,
@@ -12,6 +14,10 @@ import type {
 } from "./types";
 
 const BASE_URL = "https://apis.data.go.kr/1613000/ArchPmsHubService/getApBasisOulnInfo";
+const REGISTER_URL = "https://apis.data.go.kr/1613000/BldRgstHubService/getBrTitleInfo";
+
+/** 한 번 실행에서 동시에 열 수 있는 공공데이터 호출 수 (서버리스 시간 예산 보호) */
+const DEFAULT_CONCURRENCY = 6;
 
 function pick(record: Record<string, string>, names: string[]): string | null {
   for (const name of names) {
@@ -41,36 +47,42 @@ function toPermitType(value: string | null): BuildingRecord["permitType"] {
   return "기타";
 }
 
-/** 건축HUB 건축인허가정보 응답 1건 → 정규화 레코드 */
+/** 제한된 동시성으로 비동기 작업을 순회한다. */
+/**
+ * 건축HUB 건축인허가정보 응답 1건 → 정규화 레코드
+ * (bun/ji가 오면 지번 문자열보다 우선한다 — 산 지번 표기 오차를 줄인다)
+ */
 export function mapPermitRecord(raw: Record<string, string>): BuildingRecord | null {
-  const sigunguCd = pick(raw, ["sigunguCd", "sigunguCdNm"]);
+  const sigunguCd = pick(raw, ["sigunguCd"]);
   const bjdongCd = pick(raw, ["bjdongCd"]);
   const platPlc = pick(raw, ["platPlc", "newPlatPlc", "platPlcNm"]) ?? "";
   const parsed = parseKoreanAddress(platPlc);
+  const isMountain = pick(raw, ["platGbCd"]) === "1";
+
+  const bun = toNumber(pick(raw, ["bun"]));
+  const ji = toNumber(pick(raw, ["ji"]));
 
   const jibun =
-    normalizeJibun(pick(raw, ["jibun", "ji"])) ??
-    normalizeJibun(
-      [pick(raw, ["bun"]), pick(raw, ["ji"])]
-        .filter((v) => v !== null)
-        .map((v) => String(Number(v)))
-        .join("-"),
-    ) ??
-    parsed.jibun;
+    bun > 0
+      ? `${isMountain ? "산" : ""}${bun}${ji > 0 ? `-${ji}` : ""}`
+      : normalizeJibun(pick(raw, ["jibun"])) ?? parsed.jibun;
 
   if (!jibun) return null;
-  const { bonbeon, bubeon, mountain } = parseJibun(jibun);
 
-  const legalDongCode =
-    sigunguCd && bjdongCd && sigunguCd.length === 5 && bjdongCd.length === 5
-      ? `${sigunguCd}${bjdongCd}`
-      : null;
+  const parsedJibun = parseJibun(jibun);
+  const legalDongCode = sigunguCd && bjdongCd ? makeLegalDongCode(sigunguCd, bjdongCd) : null;
 
   const pnu = legalDongCode
-    ? buildPnu({ legalDongCode, mountain, bonbeon, bubeon })
+    ? buildPnu({
+        legalDongCode,
+        mountain: parsedJibun.mountain || isMountain,
+        bonbeon: parsedJibun.bonbeon,
+        bubeon: parsedJibun.bubeon,
+      })
     : normalizePnu(pick(raw, ["pnu"]));
 
-  const permitDate = toISODate(pick(raw, ["pmsDay", "pmsDe", "archPmsDay", "pmsDayNm"])) ??
+  const permitDate =
+    toISODate(pick(raw, ["pmsDay", "pmsDe", "archPmsDay", "pmsDayNm"])) ??
     toISODate(pick(raw, ["useAprDay"])) ??
     "";
 
@@ -78,7 +90,8 @@ export function mapPermitRecord(raw: Record<string, string>): BuildingRecord | n
   const detailUseName = pick(raw, ["etcPurps", "detailPurpsNm", "etcPurpsNm"]);
 
   return {
-    sourceId: pick(raw, ["mgmPmsrgstPk", "mgmNo", "archPmsNo"]) ?? pnu ?? `${platPlc}-${jibun}`,
+    sourceId:
+      pick(raw, ["mgmPmsrgstPk", "mgmNo", "archPmsNo"]) ?? pnu ?? `${platPlc}-${jibun}`,
     pnu,
     legalDongCode: legalDongCode ?? "",
     sigunguCode: sigunguCd?.slice(0, 5) ?? "",
@@ -100,9 +113,23 @@ export function mapPermitRecord(raw: Record<string, string>): BuildingRecord | n
   };
 }
 
+interface DongFetchResult {
+  dong: string;
+  dongName: string;
+  records: BuildingRecord[];
+  calls: number;
+  error: string | null;
+  totalCount: number;
+  complete: boolean;
+}
+
 /**
  * 건축HUB 건축인허가정보(허가·신고) 수집기.
- * 시군구 단위로 기간 내 인허가 건을 페이지네이션으로 가져온다.
+ *
+ * 시군구 아래 **읍·면·동(bjdongCd)별로** 기간 내 인허가 건을 조회한다.
+ * (`bjdongCd="00000"`은 0건이므로 반드시 실제 법정동코드가 필요하다 — config/bjdong 참고)
+ * 읍·면·동 조회는 동시 6개로 묶어 병렬 처리하고, 전체 시간 예산(기본 18초)을 넘으면
+ * 남은 동은 건너뛰고 경고를 남긴다. Vercel Hobby(함수 60초)에서 504가 나지 않게 하기 위함이다.
  * API 키가 없으면 live=false 상태로 생성되고, 파이프라인은 목업 소스로 대체한다.
  */
 export class DataGoKrBuildingSource implements BuildingSource {
@@ -111,71 +138,148 @@ export class DataGoKrBuildingSource implements BuildingSource {
 
   constructor(
     private readonly apiKey: string,
-    private readonly options: { maxPages?: number; numOfRows?: number } = {},
+    private readonly options: {
+      maxPages?: number;
+      numOfRows?: number;
+      concurrency?: number;
+      /** 읍·면·동 순회 전체 시간 예산(ms) */
+      timeBudgetMs?: number;
+    } = {},
   ) {}
 
-  async fetchPermits(context: CollectContext): Promise<BuildingCollectResult> {
+  private async fetchDong(
+    sigunguCd: string,
+    bjdongCd: string,
+    dongName: string,
+    context: CollectContext,
+    maxPages: number,
+    numOfRows: number,
+  ): Promise<DongFetchResult> {
     const records: BuildingRecord[] = [];
-    const messages: string[] = [];
     let calls = 0;
-    let failures = 0;
-    const maxPages = this.options.maxPages ?? 5;
-    const numOfRows = this.options.numOfRows ?? 100;
+    let totalCount = 0;
+    let error: string | null = null;
+    let complete = false;
 
-    for (const region of context.regions) {
-      for (let page = 1; page <= maxPages; page += 1) {
-        const params = new URLSearchParams({
-          serviceKey: this.apiKey,
-          sigunguCd: region.sigunguCd,
-          bjdongCd: "00000",
-          platGbCd: "0",
-          startDate: compactDate(context.range.from),
-          endDate: compactDate(context.range.to),
-          numOfRows: String(numOfRows),
-          pageNo: String(page),
-        });
+    for (let page = 1; page <= maxPages; page += 1) {
+      const params = new URLSearchParams({
+        serviceKey: this.apiKey,
+        sigunguCd,
+        bjdongCd,
+        startDate: compactDate(context.range.from),
+        endDate: compactDate(context.range.to),
+        numOfRows: String(numOfRows),
+        pageNo: String(page),
+      });
 
-        try {
-          const text = await fetchText(`${BASE_URL}?${params.toString()}`, {
-            headers: { Accept: "application/json, application/xml;q=0.9" },
-          }, { timeoutMs: 12000, retries: 2 });
-          calls += 1;
+      try {
+        const text = await fetchText(
+          `${BASE_URL}?${params.toString()}`,
+          { headers: { Accept: "application/xml" } },
+          { timeoutMs: 9000, retries: 1, baseDelayMs: 200 },
+        );
+        calls += 1;
 
-          const items = parseXmlItems(text);
-          const resultCode = parseXmlValue(text, "resultCode");
-          if (resultCode && resultCode !== "00" && resultCode !== "000") {
-            failures += 1;
-            messages.push(`${region.name}: resultCode ${resultCode} ${parseXmlValue(text, "resultMsg") ?? ""}`);
-            break;
-          }
-
-          for (const item of items) {
-            const mapped = mapPermitRecord(item);
-            if (mapped) {
-              mapped.sourceStatus = "verified";
-              records.push(mapped);
-            }
-          }
-
-          const total = Number(parseXmlValue(text, "totalCount") ?? "0");
-          if (items.length === 0 || records.length >= total || total === 0) break;
-        } catch (error) {
-          failures += 1;
-          messages.push(`${region.name}: ${error instanceof Error ? error.message : "호출 실패"}`);
+        const resultCode = parseXmlValue(text, "resultCode");
+        if (resultCode && resultCode !== "00" && resultCode !== "000") {
+          error = `${dongName}: resultCode ${resultCode} ${parseXmlValue(text, "resultMsg") ?? ""}`.trim();
           break;
         }
+
+        const items = parseXmlItems(text);
+        totalCount = Number(parseXmlValue(text, "totalCount") ?? "0") || totalCount;
+
+        for (const item of items) {
+          const mapped = mapPermitRecord(item);
+          if (mapped) records.push(mapped);
+        }
+
+        // 마지막 페이지이거나, 응답이 한 페이지를 채우지 못했거나, 전체 건수를 다 받았으면 종료
+        if (items.length < numOfRows || page >= maxPages || (totalCount > 0 && records.length >= totalCount)) {
+          complete = totalCount === 0 || records.length >= totalCount || items.length < numOfRows;
+          break;
+        }
+      } catch (caught) {
+        error = `${dongName}: ${caught instanceof Error ? caught.message : "호출 실패"}`;
+        break;
       }
     }
 
-    const status: DataStatus = failures === 0 ? "verified" : records.length > 0 ? "verified" : "api_error";
+    return { dong: bjdongCd, dongName, records, calls, error, totalCount, complete };
+  }
+
+  async fetchPermits(context: CollectContext): Promise<BuildingCollectResult> {
+    const maxPages = this.options.maxPages ?? 3;
+    const numOfRows = this.options.numOfRows ?? 100;
+    const concurrency = this.options.concurrency ?? DEFAULT_CONCURRENCY;
+    const deadline = Date.now() + (this.options.timeBudgetMs ?? 18000);
+
+    const messages: string[] = [];
+    const details: string[] = [];
+    const collected: BuildingRecord[] = [];
+    let calls = 0;
+    let failures = 0;
+    let skippedDongs = 0;
+
+    for (const region of context.regions) {
+      const { dongs, estimated } = resolveLegalDongs(region.sigunguCd);
+      if (estimated) {
+        messages.push(`${region.name}: 읍·면·동 코드 목록이 없어 표준 코드 슬롯으로 조회`);
+      }
+
+      const results = await mapWithConcurrency(dongs, concurrency, async (dong) => {
+        if (Date.now() > deadline) return null;
+        return this.fetchDong(region.sigunguCd, dong.code, dong.name, context, maxPages, numOfRows);
+      });
+
+      const perDong: string[] = [];
+      for (const result of results) {
+        if (!result) {
+          skippedDongs += 1;
+          continue;
+        }
+        calls += result.calls;
+        if (result.error) {
+          failures += 1;
+          messages.push(result.error);
+        }
+        if (result.records.length > 0) perDong.push(`${result.dongName} ${result.records.length}`);
+        collected.push(...result.records);
+      }
+
+      details.push(
+        `${region.name} ${dongs.length}개 읍·면·동 조회${estimated ? " (코드 추정)" : ""} — ${
+          perDong.length > 0 ? perDong.join(", ") : "수집 0건"
+        }`,
+      );
+    }
+
+    // 같은 관리번호(또는 PNU)는 한 번만 남긴다 — 페이지 경계 중복 방지
+    const unique: BuildingRecord[] = [];
+    const seen = new Set<string>();
+    for (const record of collected) {
+      const key = `${
+        record.sourceId || "_"
+      }|${record.pnu ?? record.legalDongCode + record.jibun}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(record);
+    }
+
+    if (skippedDongs > 0) {
+      messages.push(`시간 예산 초과로 읍·면·동 ${skippedDongs}곳 조회 건너뜀`);
+    }
+
+    const status: DataStatus = failures === 0 ? "verified" : unique.length > 0 ? "verified" : "api_error";
     return {
-      records,
+      records: unique,
       status,
       message:
         messages.length > 0
           ? `일부 조회 실패 ${failures}건 — ${messages.slice(0, 3).join(" / ")}`
-          : `${records.length}건 수집 (${calls}회 호출)`,
+          : `${unique.length}건 수집 (${calls}회 호출)`,
       calls,
+      details,
     };
   }
 
@@ -183,15 +287,15 @@ export class DataGoKrBuildingSource implements BuildingSource {
     record: BuildingRecord,
     _context: CollectContext,
   ): Promise<RegisterDetail> {
-    const legalDongCode = record.legalDongCode?.replace(/[^0-9]/g, "");
-    if (!legalDongCode || legalDongCode.length !== 10) {
+    const legalDong = record.legalDongCode?.replace(/[^0-9]/g, "");
+    if (!legalDong || legalDong.length !== 10) {
       return { platAreaM2: null, totalFloorAreaM2: null, buildingAreaM2: null, mainUseName: null, detailUseName: null, status: "manual_needed", message: "법정동코드 없음" };
     }
     const parsed = parseJibun(record.jibun);
     const params = new URLSearchParams({
       serviceKey: this.apiKey,
-      sigunguCd: legalDongCode.slice(0, 5),
-      bjdongCd: legalDongCode.slice(5, 10),
+      sigunguCd: legalDong.slice(0, 5),
+      bjdongCd: legalDong.slice(5, 10),
       platGbCd: parsed.mountain ? "1" : "0",
       bun: String(parsed.bonbeon).padStart(4, "0"),
       ji: String(parsed.bubeon).padStart(4, "0"),
@@ -201,9 +305,9 @@ export class DataGoKrBuildingSource implements BuildingSource {
 
     try {
       const text = await fetchText(
-        `https://apis.data.go.kr/1613000/BldRgstHubService/getBrTitleInfo?${params.toString()}`,
-        { headers: { Accept: "application/json, application/xml;q=0.9" } },
-        { timeoutMs: 12000, retries: 1 },
+        `${REGISTER_URL}?${params.toString()}`,
+        { headers: { Accept: "application/xml" } },
+        { timeoutMs: 8000, retries: 1, baseDelayMs: 200 },
       );
       const items = parseXmlItems(text);
       if (items.length === 0) {

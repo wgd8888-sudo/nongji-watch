@@ -5,11 +5,11 @@ import type { Candidate } from "../types";
 
 function candidate(overrides: Partial<Candidate> = {}): Candidate {
   return {
-    id: "4372025000104120003",
-    pnu: "4372025000104120003",
-    sigunguCode: "43720",
+    id: "4375025000104120003",
+    pnu: "4375025000104120003",
+    sigunguCode: "43750",
     sigunguName: "진천군",
-    legalDongCode: "4372025000",
+    legalDongCode: "4375025000",
     legalDongName: "성석리",
     jibun: "412-3",
     address: "충청북도 진천군 성석리 412-3",
@@ -46,8 +46,8 @@ function candidate(overrides: Partial<Candidate> = {}): Candidate {
     },
     farmlands: [
       {
-        pnu: "4372025000104130001",
-        legalDongCode: "4372025000",
+        pnu: "4375025000104130001",
+        legalDongCode: "4375025000",
         legalDongName: "성석리",
         jibun: "413",
         jimok: "전",
@@ -83,7 +83,7 @@ describe("CSV 내보내기", () => {
   });
 
   it("헤더와 행 수가 일치하고 BOM을 붙인다", () => {
-    const csv = buildCsv([candidate(), candidate({ id: "4372025000104130001" })]);
+    const csv = buildCsv([candidate(), candidate({ id: "4375025000104130001" })]);
     expect(csv.startsWith("\uFEFF")).toBe(true);
     const lines = csv.replace("\uFEFF", "").split("\r\n");
     expect(lines).toHaveLength(3);
@@ -107,7 +107,7 @@ describe("Markdown 리포트", () => {
     expect(md).toContain("# 농지법 위반 포상 대상 후보 리포트");
     expect(md).toContain("| 1 | 우선 확인 | 78 |");
     expect(md).toContain("### 1. 성석 카페");
-    expect(md).toContain("4372025000104130001");
+    expect(md).toContain("4375025000104130001");
     expect(md).toContain("## 유의사항");
     expect(md).not.toContain("⚠️ 일부 또는 전체 데이터가 목업입니다");
   });
