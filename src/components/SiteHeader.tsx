@@ -33,6 +33,14 @@ export function SiteHeader() {
   }, []);
 
   const live = config?.dataMode === "live";
+  const label =
+    config === null
+      ? "확인 중"
+      : config.dataMode === "live"
+        ? "실데이터"
+        : config.dataMode === "mixed"
+          ? "일부 실데이터"
+          : "목업 데이터";
 
   return (
     <header className="sticky top-0 z-30 border-b border-line-soft bg-canvas/80 backdrop-blur-xl">
@@ -82,7 +90,7 @@ export function SiteHeader() {
             title={config ? `저장소: ${config.store.name}` : "환경 확인 중"}
           >
             <span className={`h-1.5 w-1.5 rounded-full ${live ? "bg-emerald-400" : "bg-amber-400"} ${config === null ? "pulse-dot" : ""}`} />
-            {config === null ? "확인 중" : live ? "실데이터" : "목업 데이터"}
+            {label}
           </span>
           <Link
             href="/pipeline"
