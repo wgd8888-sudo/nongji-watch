@@ -24,13 +24,15 @@ import { earliestNextSync, regionSyncLockMs, regionSyncTtlHours, regionSyncTtlMs
 import { ensureRegion } from "../config/regions";
 import { mapWithConcurrency } from "../async";
 import { formatDateTime } from "../format";
-import type { BuildingRecord, PoiSummary } from "../types";
+import type { BuildingRecord, LandSourceKind, PoiSummary } from "../types";
 
 const MAX_CANDIDATES_PER_RUN = 150;
 /** 실행당 건축물대장 상세 조회 상한 (호출 한도 보호) */
 const MAX_REGISTER_CHECKS = 40;
 /** 외부 호출 동시 실행 수 (공공데이터·지도 API 모두 6 이하로 유지) */
 const IO_CONCURRENCY = 6;
+/** 인접 필지 조회 동시 실행 수 — 응답이 1콜 ≈ 1초라 4개로 제한한다 */
+const PARCEL_CONCURRENCY = 4;
 /**
  * 함수 전체 시간 예산. Vercel Hobby는 함수 실행이 최대 60초이므로,
  * 예산을 넘기면 남은 상세 검증을 건너뛰고 수집·저장된 결과로 정상 응답한다(504 방지).
@@ -68,11 +70,12 @@ function buildCandidate(params: {
   record: BuildingRecord;
   farmlands: FarmlandParcel[];
   landStatus: DataStatus;
+  landSource?: LandSourceKind;
   poi: PoiSummary;
   runId: string;
   nowISO: string;
 }): Candidate {
-  const { record, farmlands, landStatus, poi, runId, nowISO } = params;
+  const { record, farmlands, landStatus, landSource, poi, runId, nowISO } = params;
   const sigunguName = record.sigunguCode ? ensureRegion(record.sigunguCode).name : "";
   const pnu = ensurePnu(record);
   const id = pnu ?? `rec-${record.sigunguCode || "00000"}-${record.sourceId}`;
@@ -107,6 +110,7 @@ function buildCandidate(params: {
     platAreaPyeong,
     poi,
     farmlands,
+    landSource,
     farmlandStats,
     score,
     sourceStatus: record.sourceStatus,
@@ -143,6 +147,8 @@ async function decideRegions(params: {
   regions: { sigunguCd: string; name: string }[];
   runId: string;
   now: Date;
+  /** 현재 실행의 인접 농지 소스 지문 — 저장된 값과 다르면 24시간 캐시를 무시하고 다시 수집한다. */
+  sourceKey?: string | null;
   warn: (message: string) => void;
 }): Promise<SyncOutcome> {
   const decisions: RegionAcquireResult[] = [];
@@ -154,6 +160,7 @@ async function decideRegions(params: {
           regionName: region.name,
           runId: params.runId,
           now: params.now,
+          sourceKey: params.sourceKey,
         }),
       );
     } catch (error) {
@@ -247,11 +254,13 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
   // ── 0. 시군구 24시간 캐시 확인 ────────────────────────────
   const cacheStarted = Date.now();
   const allRegions = options.regionCodes.map((code) => ensureRegion(code));
+  const landSourceKey = adapters.status.parcels.kind ? `${adapters.status.parcels.kind}:v1` : "none:v1";
   const outcome = await decideRegions({
     sync,
     regions: allRegions.map((region) => ({ sigunguCd: region.sigunguCd, name: region.name })),
     runId,
     now: startedAtDate,
+    sourceKey: landSourceKey,
     warn: (message) => warnings.push(message),
   });
 
@@ -313,7 +322,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
       addStage(stage, "skipped", "외부 API 호출 없이 건너뜀 — 기존 실데이터를 표시합니다", 0, Date.now());
     }
     if (!adapters.parcels.live) {
-      warnings.push("VWORLD_API_KEY 미연동 — 인접 농지(연속지적도)는 조회하지 않았습니다 (가짜 필지 생성 없음).");
+      warnings.push("인접 농지 소스 미연동(DATA_GO_KR_API_KEY 팜맵·VWORLD_API_KEY 없음) — 인접 농지는 조회하지 않았습니다 (가짜 필지 생성 없음).");
     }
     return baseSummary();
   }
@@ -459,7 +468,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     );
   }
 
-  // ── 3. 공간 매칭 ──────────────────────────────────────────
+  // ── 3. 공간 매칭 (좌표 확보 → 필지 조회) ──────────────────
   const spatialStarted = Date.now();
   const spatialResults: {
     record: BuildingRecord;
@@ -468,27 +477,40 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
   }[] = [];
   let spatialErrors = 0;
   let spatialVerified = 0;
+  let spatialPending = 0;
+  let geocoded = 0;
 
-  for (const record of targets) {
-    const pnu = ensurePnu(record);
-    let lat = record.lat;
-    let lng = record.lng;
-
-    // 좌표는 실제 지오코딩(VWorld)이 가능할 때만 채운다 — 가짜 좌표로 반경 조회하지 않는다.
-    if ((lat === null || lng === null) && record.address && adapters.parcels.live) {
+  // 3-1. 좌표 확보 — 지도 POI 검증도 좌표를 쓰므로 먼저 병렬로 받아 둔다.
+  if (adapters.parcels.live) {
+    const geocodeTargets = targets.filter(
+      (record) => (record.lat === null || record.lng === null) && Boolean(record.address),
+    );
+    await mapWithConcurrency(geocodeTargets, 8, async (record) => {
+      if (remainingMs() < 22000) return;
       try {
         const point = await adapters.parcels.geocode(record.address);
         if (point) {
-          lat = point.lat;
-          lng = point.lng;
+          record.lat = point.lat;
+          record.lng = point.lng;
+          geocoded += 1;
         }
       } catch {
-        // 지오코딩 실패 → 수동 확인 대상
+        // 지오코딩 실패 → 필지 조회 불가(수동 확인 대상)
       }
-    }
-    record.lat = lat;
-    record.lng = lng;
+    });
+  }
 
+  // 3-2. 인접 필지 조회 — 외부 API가 1콜당 ~1초라 남은 시간 예산만큼만 동시 4개로 처리하고,
+  //      못다한 후보는 "수집 대기"로 남겨 /api/enrich(인접 농지 채우기)가 이어서 채운다.
+  const parcelDeadlineMs = 12000;
+  // 팜맵·브이월드 모두 호출당 ~1초 — 동시 4개로 묶어 초당 호출 수를 낮게 유지한다(429 방지).
+  await mapWithConcurrency(targets, PARCEL_CONCURRENCY, async (record) => {
+    const pnu = ensurePnu(record);
+    if (remainingMs() < parcelDeadlineMs) {
+      spatialPending += 1;
+      spatialResults.push({ record, farmlands: [], landStatus: adapters.parcels.live ? "pending" : "unconfigured" });
+      return;
+    }
     try {
       const result = await adapters.parcels.findNearby({
         pnu,
@@ -496,8 +518,8 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
         jibun: record.jibun,
         legalDongCode: record.legalDongCode,
         legalDongName: record.legalDongName,
-        lat,
-        lng,
+        lat: record.lat,
+        lng: record.lng,
         radiusM: options.radiusM,
       });
       if (result.status === "api_error") spatialErrors += 1;
@@ -512,14 +534,18 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
       spatialErrors += 1;
       spatialResults.push({ record, farmlands: [], landStatus: "api_error" });
     }
-  }
+  });
 
   counts.withFarmland = spatialResults.filter((r) => r.farmlands.length > 0).length;
   const landStatus: DataStatus = !adapters.parcels.live
     ? "unconfigured"
-    : spatialErrors > 0 && spatialVerified === 0
+    : spatialErrors > 0 && spatialVerified === 0 && spatialPending === 0
       ? "api_error"
-      : "verified";
+      : spatialPending > 0
+        ? "pending"
+        : "verified";
+
+  const landSourceLabel = adapters.status.parcels.kind === "farmmap" ? "팜맵 판독" : adapters.status.parcels.kind === "vworld" ? "연속지적도" : null;
 
   addStage(
     "spatial",
@@ -529,17 +555,26 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
         ? spatialResults.length > 0
           ? "partial"
           : "error"
-        : "ok",
+        : spatialPending > 0
+          ? "partial"
+          : "ok",
     !adapters.parcels.live
-      ? `인접 농지 미조회 — VWORLD_API_KEY 미연동 (가짜 필지 생성 없음)`
-      : `반경 ${options.radiusM}m 내 전·답·과 필지 매칭 — ${counts.withFarmland}/${spatialResults.length}건에 인접 농지 존재`,
+      ? `인접 농지 미조회 — 인접 농지 소스 미연동 (가짜 필지 생성 없음)`
+      : `반경 ${options.radiusM}m 내 전·답·과 필지 매칭 — ${counts.withFarmland}/${spatialResults.length}건에 인접 농지 존재${
+          spatialPending > 0 ? ` · ${spatialPending}건은 수집 대기` : ""
+        }`,
     spatialResults.reduce((sum, r) => sum + r.farmlands.length, 0),
     spatialStarted,
     [
+      `소스: ${adapters.parcels.name}${landSourceLabel ? ` (${landSourceLabel})` : ""}`,
       `자기 필지(동일 PNU) 제외 적용`,
-      `지목 필터: 전·답·과`,
+      `지목 필터: 전·답·과 (팜맵 판독 01논→답 · 02밭→전 · 03과수→과 · 04시설 제외)`,
+      ...(adapters.parcels.live ? [`지번 좌표 확보 ${geocoded}건 (카카오 주소검색)`] : []),
+      ...(spatialPending > 0
+        ? [`${spatialPending}건은 함수 시간 예산(60초) 때문에 이번에 조회하지 않았습니다 — /api/enrich(인접 농지 채우기)로 이어서 채웁니다`]
+        : []),
       ...(!adapters.parcels.live
-        ? ["VWORLD_API_KEY 미연동 — 인접 농지 0점 처리, 화면에 미조회로 표시"]
+        ? ["인접 농지 소스 미연동 — 인접 농지 0점 처리, 화면에 미조회로 표시"]
         : []),
       ...(adapters.parcels.live && spatialErrors > 0 ? [`조회 실패 ${spatialErrors}건 — 수동 확인 필요`] : []),
     ],
@@ -602,6 +637,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
       record: item.record,
       farmlands: item.farmlands,
       landStatus: item.landStatus,
+      landSource: adapters.status.parcels.kind ?? undefined,
       poi: item.poi,
       runId,
       nowISO,
@@ -676,6 +712,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
           candidateCount,
           dongs: dongCache[regionCode]?.dongs,
           dongSource: dongCache[regionCode]?.source,
+          sourceKey: landSourceKey,
         });
         executedViews.push({
           sigunguCd: regionCode,
@@ -717,7 +754,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
 
   if (!adapters.parcels.live) {
     warnings.push(
-      "VWORLD_API_KEY 미연동 — 인접 농지(연속지적도)는 조회하지 않았고 가짜 필지도 만들지 않았습니다. 지도 검증·건축인허가는 실데이터입니다.",
+      "인접 농지 소스 미연동 — 인접 농지는 조회하지 않았고 가짜 필지도 만들지 않았습니다. 지도 검증·건축인허가는 실데이터입니다.",
     );
   }
 

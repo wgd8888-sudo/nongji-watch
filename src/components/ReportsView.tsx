@@ -25,6 +25,7 @@ export function ReportsView() {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
   const [dataMode, setDataMode] = useState<DataMode | null>(null);
   const [landStatus, setLandStatus] = useState<"live" | "unconfigured" | null>(null);
+  const [parcelSource, setParcelSource] = useState<{ kind: "vworld" | "farmmap" | null } | null>(null);
   const [downloading, setDownloading] = useState<Format | null>(null);
 
   const load = useCallback(async () => {
@@ -42,9 +43,10 @@ export function ReportsView() {
     void load();
     fetch("/api/config")
       .then((r) => r.json())
-      .then((data: { dataMode: DataMode; landStatus?: "live" | "unconfigured" }) => {
+      .then((data: { dataMode: DataMode; landStatus?: "live" | "unconfigured"; parcelSource?: { kind: "vworld" | "farmmap" | null } }) => {
         setDataMode(data.dataMode);
         setLandStatus(data.landStatus ?? null);
+        setParcelSource(data.parcelSource ?? null);
       })
       .catch(() => undefined);
   }, [load]);
@@ -204,8 +206,8 @@ export function ReportsView() {
         <div className="panel flex items-start gap-3 border-sky-500/25 bg-sky-500/[0.04] px-4 py-3 no-print">
           <span className="mt-0.5 text-sky-300">ⓘ</span>
           <p className="text-[12px] leading-relaxed text-sky-200/80">
-            인접 농지(연속지적도)는 <b className="text-sky-200">브이월드 키 미연동으로 미조회</b> 상태입니다. 인접 농지
-            항목은 0점 처리되어 있으며 가짜 필지는 포함되어 있지 않습니다.
+            인접 농지 소스가 연동되지 않아 <b className="text-sky-200">일부 후보의 인접 농지가 미조회</b>{" "}
+            상태입니다. 해당 후보는 인접 농지 항목이 0점 처리되어 있으며 가짜 필지는 포함되어 있지 않습니다.
           </p>
         </div>
       ) : null}
@@ -326,7 +328,11 @@ export function ReportsView() {
         )}
 
         <div className="border-t border-line-soft px-5 py-4 text-[10.5px] leading-relaxed text-ink-faint">
-          본 리포트는 공개 데이터(건축인허가·건축물대장·연속지적도·지도 POI) 교차 분석 결과로 위반 여부를 확정하지 않습니다.
+          본 리포트는 공개 데이터(건축인허가·건축물대장·{parcelSource?.kind === "farmmap" ? "팜맵 판독" : "연속지적도"}·지도
+          POI) 교차 분석 결과로 위반 여부를 확정하지 않습니다.
+          {parcelSource?.kind === "farmmap"
+            ? " 인접 농지는 팜맵 판독(2020~2022년 항공영상 기준 경작 판독)이며 지적공부상 지목이 아닙니다."
+            : ""}
           상호는 인허가 상호를 우선 쓰되, 인허가 상호가 없으면 지도 POI에서 확인된 상호를 대신 표시합니다(지도 상호 표시).
           지도 검증이 &lsquo;{DATA_STATUS_LABEL.manual_needed}&rsquo;인 후보는 지도 미등록 사업장일 수 있어 현장 확인이 필요합니다.
           신고 전 관할 시군구청 농지 담당 부서에서 지목·이용 현황을 확인하세요.

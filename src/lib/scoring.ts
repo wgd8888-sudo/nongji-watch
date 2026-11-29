@@ -82,10 +82,12 @@ export function scoreCandidate(input: ScoreInput): ScoreResult {
   const landUnqueried = input.landStatus === "unconfigured" || input.landStatus === "api_error";
   const landLabel =
     input.landStatus === "unconfigured"
-      ? "연속지적도 키 미연동으로 미조회"
+      ? "인접 농지 소스 미연동으로 미조회"
       : input.landStatus === "api_error"
-        ? "연속지적도 조회 실패로 미확인"
+        ? "인접 농지 조회 실패로 미확인"
         : null;
+  const pendingNote =
+    input.landStatus === "pending" ? "인접 농지 수집 대기(팜맵 조회 전) — 0점 처리" : null;
 
   const factors: ScoreFactor[] = [
     {
@@ -110,7 +112,9 @@ export function scoreCandidate(input: ScoreInput): ScoreResult {
       label: "인접 농지 필지 수",
       points: countPts,
       maxPoints: MAX.farmlandCount,
-      detail: landUnqueried
+      detail: pendingNote
+        ? pendingNote
+        : landUnqueried
         ? `${landLabel} — 0점 처리 (확인 전이므로 낮게 잡음)`
         : total > 0
           ? `전·답·과 ${total}필지 (최근접 ${nearest !== null ? `${nearest}m` : "-"})`
@@ -121,7 +125,9 @@ export function scoreCandidate(input: ScoreInput): ScoreResult {
       label: "전(밭) 포함 가중",
       points: rice.points,
       maxPoints: MAX.riceField,
-      detail: landUnqueried
+      detail: pendingNote
+        ? pendingNote
+        : landUnqueried
         ? `${landLabel} — 0점 처리`
         : rice.best
           ? `인접 지목: ${rice.types.join("·")}`

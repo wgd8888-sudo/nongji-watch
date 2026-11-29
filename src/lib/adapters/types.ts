@@ -69,6 +69,8 @@ export interface ParcelSearchResult {
 export interface ParcelSource {
   readonly name: string;
   readonly live: boolean;
+  /** 인접 농지 소스 종류 — 화면·CSV에 "팜맵 판독"·"연속지적도" 출처 표기용 */
+  readonly kind?: import("../types").LandSourceKind;
   /** 좌표가 없을 때 지번 주소로 좌표를 얻는다 */
   geocode(address: string): Promise<{ lat: number; lng: number } | null>;
   findNearby(query: NearbyQuery): Promise<ParcelSearchResult>;

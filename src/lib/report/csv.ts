@@ -1,5 +1,5 @@
 import type { Candidate } from "../types";
-import { GRADE_LABEL, DATA_STATUS_LABEL } from "../constants";
+import { GRADE_LABEL, DATA_STATUS_LABEL, LAND_SOURCE_LABEL } from "../constants";
 import { resolveDisplayName } from "../display-name";
 
 export const CSV_COLUMNS = [
@@ -21,6 +21,7 @@ export const CSV_COLUMNS = [
   "연면적(㎡)",
   "연면적/대지",
   "인접농지수",
+  "농지출처",
   "전",
   "답",
   "과",
@@ -62,6 +63,7 @@ export function candidateToRow(candidate: Candidate, index: number): string[] {
     String(candidate.totalFloorAreaM2),
     candidate.platAreaM2 > 0 ? (candidate.totalFloorAreaM2 / candidate.platAreaM2).toFixed(2) : "",
     String(candidate.farmlandStats.total),
+    candidate.landSource ? LAND_SOURCE_LABEL[candidate.landSource] : "",
     String(candidate.farmlandStats.jeon),
     String(candidate.farmlandStats.dap),
     String(candidate.farmlandStats.gwa),

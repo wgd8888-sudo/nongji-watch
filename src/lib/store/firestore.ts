@@ -1,5 +1,5 @@
 import type { Candidate, UpsertResult } from "../types";
-import type { CandidateStore } from "./types";
+import type { CandidateStore, UpsertOptions } from "./types";
 import { mergeCandidate, sortCandidates } from "./types";
 import { sanitizeCandidate, sanitizeCandidates } from "./sanitize";
 import { HttpError, requestWithRetry } from "../http";
@@ -121,8 +121,9 @@ export class FirestoreStore implements CandidateStore {
    * UPSERT: 기존 후보는 한 번에 목록으로 읽어 병합하고, 쓰기는 Firestore batch commit으로 묶는다.
    * (건당 GET+PATCH 직렬 호출은 50건에 20초 이상 걸려 서버리스 시간 예산을 잠식했다)
    */
-  async upsert(candidates: Candidate[]): Promise<UpsertResult> {
+  async upsert(candidates: Candidate[], options: UpsertOptions = {}): Promise<UpsertResult> {
     if (candidates.length === 0) return { inserted: 0, updated: 0, total: 0 };
+    const incrementSeen = options.incrementSeen !== false;
 
     let existingById = new Map<string, Candidate>();
     try {
@@ -139,7 +140,7 @@ export class FirestoreStore implements CandidateStore {
     const writes = candidates.map((candidate) => {
       const existing = existingById.get(candidate.id);
       const merged = existing
-        ? mergeCandidate(existing, candidate)
+        ? mergeCandidate(existing, candidate, incrementSeen)
         : { ...candidate, seenCount: candidate.seenCount || 1 };
       if (existing) updated += 1;
       else inserted += 1;

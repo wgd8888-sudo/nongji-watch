@@ -8,7 +8,7 @@ import { NearbyRegionPicker } from "./NearbyRegionPicker";
 import { EmptyState, GradeBadge, ScoreDial, Spinner, StatCard, StatusBadge } from "./ui";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { todayISO } from "@/lib/config/options";
-import { GRADE_LABEL } from "@/lib/constants";
+import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
 import {
   NAME_FILTER_OPTIONS,
   candidateSearchText,
@@ -27,6 +27,7 @@ interface ConfigResponse {
   regions: Region[];
   dataMode: DataMode;
   landStatus?: "live" | "unconfigured";
+  parcelSource?: { kind: "vworld" | "farmmap" | null; name: string; label: string; live: boolean };
 }
 
 const DEFAULT_REGION_CODES = ["43750", "43770"];
@@ -62,6 +63,8 @@ export function Dashboard() {
   const [runRegions, setRunRegions] = useState<string[]>(DEFAULT_REGION_CODES);
   /** 위치 조회로 확인된 지역 이름 (설정 목록·후보에 없는 코드도 칩으로 보여주기 위해) */
   const [knownRegions, setKnownRegions] = useState<Record<string, RegionOption>>({});
+  /** 인접 농지 출처 (팜맵 판독 · 연속지적도) */
+  const [parcelSource, setParcelSource] = useState<ConfigResponse["parcelSource"]>(undefined);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -84,6 +87,7 @@ export function Dashboard() {
       .then((r) => r.json())
       .then((data: ConfigResponse) => {
         setLandUnconfigured(data.landStatus === "unconfigured");
+        setParcelSource(data.parcelSource);
         if (Array.isArray(data.regions) && data.regions.length > 0) {
           setRegions(data.regions);
           const active = data.regions.filter((r) => r.active).map((r) => r.code);
@@ -191,6 +195,9 @@ export function Dashboard() {
 
   /** 후보별 인접 농지 조회 상태 (상태 필드가 없는 옛 문서는 미연동으로 본다) */
   const candidateLandStatus = (candidate: Candidate): DataStatus => candidate.landStatus ?? "unconfigured";
+  const landSourceLabel =
+    parcelSource?.kind === "farmmap" ? "출처: 팜맵 판독" : parcelSource?.kind === "vworld" ? "출처: 연속지적도" : null;
+  const pendingFarmlandCount = candidates.filter((candidate) => candidateLandStatus(candidate) === "pending").length;
   const anyLandUnconfigured = landUnconfigured || candidates.some((candidate) => candidateLandStatus(candidate) !== "verified");
 
   // 지역 칩: 설정 목록 + 이미 수집된 후보의 시군구 + 위치 조회로 확인된 시군구를 합친다.
@@ -239,7 +246,22 @@ export function Dashboard() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[22px] font-semibold tracking-tight text-ink">우선순위 후보</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-[22px] font-semibold tracking-tight text-ink">우선순위 후보</h1>
+            {landSourceLabel ? (
+              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                인접 농지 {landSourceLabel}
+              </span>
+            ) : null}
+            {pendingFarmlandCount > 0 ? (
+              <a
+                href="/pipeline"
+                className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-300"
+              >
+                인접 농지 수집 대기 {pendingFarmlandCount}건 — 채우기
+              </a>
+            ) : null}
+          </div>
           <p className="mt-1 text-[13px] text-ink-dim">
             소규모 근린생활시설 · 인접 전·답·과 필지 · 지도 실영업 여부를 교차 분석한 현장 확인 대상입니다.
           </p>
@@ -269,8 +291,9 @@ export function Dashboard() {
           <span className="mt-0.5 text-sky-300">ⓘ</span>
           <div className="text-[12px] leading-relaxed text-sky-200/80">
             <p>
-              <b className="text-sky-200">인접 농지(연속지적도): 브이월드 키 미연동으로 미조회</b> — 가짜 필지를 만들지
-              않고 비워 두었습니다. 건축인허가·카카오 실영업은 100% 실데이터입니다.
+              <b className="text-sky-200">인접 농지: 일부 후보가 아직 조회되지 않았습니다</b> — 소스가 연동되지
+              않았거나 수집 대기 중입니다. 가짜 필지를 만들지 않고 비워 두었습니다. 건축인허가·카카오 실영업은 100%
+              실데이터입니다.
             </p>
             <p className="mt-1 text-sky-200/60">
               미조회 후보는 인접 농지 항목이 0점으로 계산되어 순위가 실제보다 낮게 나올 수 있습니다.
@@ -575,8 +598,17 @@ export function Dashboard() {
                     </td>
                     <td className="px-3 py-3 text-center">
                       {candidateLandStatus(candidate) !== "verified" ? (
-                        <span className="text-[11px] text-ink-faint" title="연속지적도 키 미연동으로 조회하지 않음">
-                          미조회
+                        <span
+                          className={`text-[11px] ${
+                            candidateLandStatus(candidate) === "pending" ? "text-amber-300" : "text-ink-faint"
+                          }`}
+                          title={
+                            candidateLandStatus(candidate) === "pending"
+                              ? "팜맵 조회 대기 — 파이프라인 화면의 '인접 농지 채우기'로 이어서 수집합니다"
+                              : "인접 농지 소스가 연동되지 않아 조회하지 않음"
+                          }
+                        >
+                          {DATA_STATUS_LABEL[candidateLandStatus(candidate)]}
                         </span>
                       ) : candidate.farmlandStats.total > 0 ? (
                         <span className="mono inline-flex items-center gap-1.5 rounded-md border border-line bg-canvas/40 px-2 py-0.5 text-[11px]">
@@ -604,7 +636,8 @@ export function Dashboard() {
 
       <p className="text-[11px] leading-relaxed text-ink-faint">
         점수는 지도 장소 매칭 30 · 대지 대비 연면적 밀도 25 · 인접 전·답·과 필지 수 25 · 전(밭) 포함 20의 합산입니다.
-        연속지적도 미연동 시 인접 농지 항목은 0점 처리됩니다. 후보를 누르면 인접 필지 PNU와 산출 근거를 볼 수 있습니다.
+        인접 농지는 {landSourceLabel ?? "소스"} 기준이며, 판독되지 않은 후보는 인접 농지 항목이 0점 처리됩니다. 후보를
+        누르면 인접 필지 PNU와 산출 근거를 볼 수 있습니다.
       </p>
 
       <CandidateDrawer candidate={selected} onClose={() => setSelected(null)} />

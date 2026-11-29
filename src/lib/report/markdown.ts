@@ -40,6 +40,14 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
   }
   lines.push(`- 데이터 모드: ${modeLabel(meta.dataMode)}`);
   lines.push(`- 후보 수: ${candidates.length}건`);
+  const landSources = new Set(candidates.map((candidate) => candidate.landSource).filter(Boolean));
+  if (landSources.has("farmmap")) {
+    lines.push("- 인접 농지 출처: 팜맵 판독 (2020~2022년 항공영상 기준 경작 판독 — 지적공부상 지목이 아님)");
+  }
+  const pending = candidates.filter((candidate) => candidate.landStatus === "pending").length;
+  if (pending > 0) {
+    lines.push(`- 인접 농지 수집 대기: ${pending}건 (아직 조회 전 — 인접 농지 0점 처리)`);
+  }
   lines.push("");
   lines.push("> 본 리포트는 공개 데이터 교차 분석 결과로, 위반 여부를 확정하지 않습니다. 현장 확인과 관할 행정청 사실관계 확인이 필요합니다.");
   lines.push("");

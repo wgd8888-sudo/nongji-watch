@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { runPipeline } from "@/lib/pipeline/runner";
 import { createStore } from "@/lib/store";
-import { getDataMode, getLandStatus } from "@/lib/config/env";
+import { getDataMode, getLandStatus, getParcelSourceInfo } from "@/lib/config/env";
 import {
   earliestNextSync,
   regionSyncLockMs,
@@ -77,6 +77,7 @@ export async function GET() {
   const lockMs = sync.lockMs ?? regionSyncLockMs();
   let regions: RegionSyncView[] = [];
   let storeCount = 0;
+  let pendingFarmland = 0;
   let error: string | null = null;
 
   try {
@@ -103,7 +104,11 @@ export async function GET() {
   }
 
   try {
-    storeCount = (await createStore().list()).length;
+    const candidates = await createStore().list();
+    storeCount = candidates.length;
+    pendingFarmland = candidates.filter(
+      (candidate) => candidate.landStatus !== "verified" && candidate.landStatus !== "unconfigured",
+    ).length;
   } catch {
     storeCount = 0;
   }
@@ -114,7 +119,9 @@ export async function GET() {
       now: new Date().toISOString(),
       dataMode: getDataMode(),
       landStatus: getLandStatus(),
+      parcelSource: getParcelSourceInfo(),
       candidateCount: storeCount,
+      pendingFarmland,
       ttlHours: regionSyncTtlHours(ttlMs),
       lockMinutes: Math.round(lockMs / 60000),
       store: sync.kind,

@@ -1,4 +1,4 @@
-import type { DataMode } from "../types";
+import type { DataMode, LandSourceKind } from "../types";
 
 export interface EnvItem {
   key: string;
@@ -28,7 +28,7 @@ export function getEnvStatus(): EnvItem[] {
       group: "수집",
       configured: has("VWORLD_API_KEY"),
       required: false,
-      note: "연속지적도 필지 조회·지번 지오코딩 (미연동 시 인접 농지를 비워 두고 화면에 표시)",
+      note: "브이월드 연속지적도 필지 조회 (있으면 팜맵보다 우선. 없으면 DATA_GO_KR_API_KEY로 팜맵 판독 사용)",
     },
     {
       key: "VWORLD_DOMAIN",
@@ -124,7 +124,8 @@ export function getSourceStatus(): SourceStatus {
   const has = (key: string): boolean => Boolean(process.env[key]?.trim());
   return {
     buildings: has("DATA_GO_KR_API_KEY"),
-    parcels: has("VWORLD_API_KEY"),
+    // 브이월드 우선, 없으면 팜맵(DATA_GO_KR_API_KEY)
+    parcels: has("VWORLD_API_KEY") || has("DATA_GO_KR_API_KEY"),
     poi: Boolean(
       (has("NAVER_API_HUB_CLIENT_ID") && has("NAVER_API_HUB_CLIENT_SECRET")) ||
         (has("NAVER_CLIENT_ID") && has("NAVER_CLIENT_SECRET")) ||
@@ -132,6 +133,39 @@ export function getSourceStatus(): SourceStatus {
         has("GOOGLE_MAPS_API_KEY"),
     ),
   };
+}
+
+/** 인접 농지(필지) 소스 정보 — 화면·CSV의 “출처: 팜맵 판독” 표기에 쓴다. */
+export interface ParcelSourceInfo {
+  kind: LandSourceKind | null;
+  name: string;
+  /** 팜맵은 지적공부상 '지목'이 아니라 경작 판독이다 */
+  label: string;
+  live: boolean;
+  geocode: boolean;
+}
+
+export function getParcelSourceInfo(): ParcelSourceInfo {
+  const has = (key: string): boolean => Boolean(process.env[key]?.trim());
+  if (has("VWORLD_API_KEY")) {
+    return {
+      kind: "vworld",
+      name: "VWorld 연속지적도",
+      label: "출처: 연속지적도",
+      live: true,
+      geocode: true,
+    };
+  }
+  if (has("DATA_GO_KR_API_KEY")) {
+    return {
+      kind: "farmmap",
+      name: "팜맵 판독(농경지 전자지도)",
+      label: "출처: 팜맵 판독",
+      live: true,
+      geocode: has("KAKAO_REST_API_KEY"),
+    };
+  }
+  return { kind: null, name: "미연동", label: "인접 농지 미조회", live: false, geocode: false };
 }
 
 /**

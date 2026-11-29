@@ -22,6 +22,7 @@ interface EnvItem {
 interface ConfigResponse {
   dataMode: DataMode;
   landStatus: "live" | "unconfigured";
+  parcelSource?: { kind: "vworld" | "farmmap" | null; name: string; label: string; live: boolean; geocode: boolean };
   store: { kind: string; name: string; detail: string; configured: boolean };
   regionSync: { name: string; detail: string; ttlHours: number };
   env: EnvItem[];
@@ -49,6 +50,20 @@ interface RegionSyncStatusResponse {
   store?: string;
   nextSyncAt: string | null;
   regions: RegionSyncView[];
+  /** 인접 농지를 아직 채우지 못한 후보 수 */
+  pendingFarmland?: number;
+  parcelSource?: { kind: "vworld" | "farmmap" | null; name: string; label: string };
+}
+
+interface EnrichResponse {
+  ok: boolean;
+  processed?: number;
+  remaining?: number;
+  withFarmland?: number;
+  parcels?: number;
+  failures?: number;
+  error?: string;
+  messages?: string[];
 }
 
 const dataModeLabel: Record<string, string> = {
@@ -80,6 +95,10 @@ export function PipelineRunner() {
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<RegionSyncStatusResponse | null>(null);
+  /** 인접 농지 보강(팜맵) 진행 상태 */
+  const [enriching, setEnriching] = useState(false);
+  const [enrichNote, setEnrichNote] = useState<string | null>(null);
+  const [enrichError, setEnrichError] = useState<string | null>(null);
 
   const loadSyncStatus = useCallback(async () => {
     try {
@@ -136,6 +155,39 @@ export function PipelineRunner() {
     }
   }, [baseDate, months, minPyeong, maxPyeong, radiusM, regionCodes, loadSyncStatus]);
 
+  /**
+   * 인접 농지 채우기 — 60초 함수 안에서 배치로 처리하고, 남은 후보가 있으면 이어서 반복 호출한다.
+   * (팜맵은 응답이 1콜 ~1초라 73건을 한 번에 채울 수 없다)
+   */
+  const runEnrich = useCallback(async () => {
+    setEnriching(true);
+    setEnrichError(null);
+    let total = 0;
+    try {
+      for (let round = 1; round <= 8; round += 1) {
+        const response = await fetch("/api/enrich", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ regionCodes, radiusM, budgetMs: 45000 }),
+        });
+        const data = (await response.json()) as EnrichResponse;
+        if (!response.ok || !data.ok) throw new Error(data.error ?? "인접 농지 채우기 실패");
+        total += data.processed ?? 0;
+        setEnrichNote(
+          `${round}차 · 이번 ${data.processed ?? 0}건 · 누적 ${total}건 · 남음 ${data.remaining ?? 0}건` +
+            ` (인접 농지 ${data.withFarmland ?? 0}건 · 필지 ${data.parcels ?? 0}개)`,
+        );
+        await loadSyncStatus();
+        if (!data.remaining || data.remaining <= 0) break;
+        if (!data.processed) break;
+      }
+    } catch (err) {
+      setEnrichError(err instanceof Error ? err.message : "인접 농지 채우기 실패");
+    } finally {
+      setEnriching(false);
+    }
+  }, [regionCodes, radiusM, loadSyncStatus]);
+
   // 설정 목록(진천·음성)과 위치로 고른 지역을 한 줄의 칩으로 합친다.
   const regionChipList: { code: string; name: string; sido?: string }[] = [
     ...(config?.regions ?? []).map((region) => ({ code: region.code, name: region.name, sido: region.sido })),
@@ -162,8 +214,15 @@ export function PipelineRunner() {
               {dataModeLabel[config.dataMode] ?? config.dataMode}
             </Badge>
           ) : null}
-          {config?.landStatus === "unconfigured" ? (
+          {config?.parcelSource?.kind ? (
+            <Badge tone="ok">
+              인접 농지 {config.parcelSource.kind === "farmmap" ? "팜맵 판독" : "연속지적도"}
+            </Badge>
+          ) : (
             <Badge tone="warn">인접 농지 미연동(미조회)</Badge>
+          )}
+          {(syncStatus?.pendingFarmland ?? 0) > 0 ? (
+            <Badge tone="warn">인접 농지 수집 대기 {syncStatus?.pendingFarmland}건</Badge>
           ) : null}
         </div>
         <p className="mt-1 text-[13px] text-ink-dim">
@@ -338,6 +397,30 @@ export function PipelineRunner() {
 
           <section className="panel px-4 py-4">
             <div className="flex items-center justify-between">
+              <h2 className="text-[13px] font-semibold text-ink">인접 농지 채우기</h2>
+              <span className="text-[10.5px] text-ink-faint">
+                남은 후보 {syncStatus?.pendingFarmland ?? 0}건
+              </span>
+            </div>
+            <p className="mt-1 text-[10.5px] leading-relaxed text-ink-faint">
+              팜맵은 응답이 1콜당 약 1초라 한 번의 실행(60초)에서 모든 후보의 인접 필지를 채울 수 없습니다.
+              파이프라인은 시간 안에서 채우고 나머지를 &lsquo;수집 대기&rsquo;로 남기며, 이 버튼이 45초씩 나눠 이어서
+              채우고 점수를 다시 계산합니다.
+            </p>
+            <button
+              type="button"
+              onClick={() => void runEnrich()}
+              disabled={enriching || (syncStatus?.pendingFarmland ?? 0) === 0}
+              className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/15 px-4 py-2 text-[12.5px] font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
+            >
+              {enriching ? <Spinner /> : "⛳"} {enriching ? "인접 농지 채우는 중…" : "인접 농지 채우기"}
+            </button>
+            {enrichNote ? <p className="mt-2 text-[10.5px] text-ink-dim">{enrichNote}</p> : null}
+            {enrichError ? <p className="mt-2 text-[10.5px] text-rose-300">{enrichError}</p> : null}
+          </section>
+
+          <section className="panel px-4 py-4">
+            <div className="flex items-center justify-between">
               <h2 className="text-[13px] font-semibold text-ink">연동 상태</h2>
               <span className="text-[10.5px] text-ink-faint">값은 표시하지 않습니다</span>
             </div>
@@ -470,8 +553,14 @@ FIREBASE_API_KEY=`}</pre>
               ) : null}
               {summary.landStatus === "unconfigured" ? (
                 <div className="mt-2 rounded-lg border border-line-soft bg-canvas/40 px-3 py-2 text-[10.5px] leading-relaxed text-ink-faint">
-                  인접 농지(연속지적도): 브이월드 키 미연동으로 미조회 — 가짜 필지를 만들지 않았습니다. 건축인허가·카카오
-                  실영업은 실데이터입니다.
+                  인접 농지: 소스 미연동으로 미조회 — 가짜 필지를 만들지 않았습니다. 건축인허가·카카오 실영업은
+                  실데이터입니다.
+                </div>
+              ) : null}
+              {summary.landStatus === "pending" ? (
+                <div className="mt-2 rounded-lg border border-amber-500/25 bg-amber-500/[0.05] px-3 py-2 text-[10.5px] leading-relaxed text-amber-200/80">
+                  인접 농지: 이번 실행에서는 함수 시간 안에서 일부만 조회했습니다. <b>인접 농지 채우기</b>를 실행하면
+                  남은 후보를 이어서 채우고 점수를 다시 계산합니다.
                 </div>
               ) : null}
               {summary.warnings.length > 0 ? (

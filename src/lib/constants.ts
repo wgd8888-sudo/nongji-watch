@@ -30,6 +30,7 @@ export const DATA_STATUS_LABEL: Record<DataStatus, string> = {
   manual_needed: "수동 확인",
   api_error: "API 오류",
   unconfigured: "미연동",
+  pending: "수집 대기",
 };
 
 export const GRADE_LABEL = {
@@ -47,6 +48,12 @@ export const STAGE_LABEL: Record<string, string> = {
   score: "5. 우선순위 스코어링",
   store: "6. UPSERT 저장",
 };
+
+/** 인접 농지(필지) 출처 표기 */
+export const LAND_SOURCE_LABEL = {
+  farmmap: "출처: 팜맵 판독",
+  vworld: "출처: 연속지적도",
+} as const;
 
 export const JIMOK_NAME: Record<string, "전" | "답" | "과" | null> = {
   "1": "전",

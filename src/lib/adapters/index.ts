@@ -2,6 +2,8 @@ import { MockBuildingSource, MockParcelSource, MockPoiVerifier } from "../mock/s
 import type { BuildingSource, ParcelSource, PoiVerifier } from "./types";
 import { DataGoKrBuildingSource } from "./building-permit";
 import { VWorldParcelSource } from "./land-vworld";
+import { FarmmapParcelSource } from "./land-farmmap";
+import type { LandSourceKind } from "../types";
 import {
   UnconfiguredBuildingSource,
   UnconfiguredParcelSource,
@@ -39,7 +41,7 @@ export interface AdapterBundle {
   /** live/미연동 어댑터 구성 요약 (로그·화면 표시용) */
   status: {
     buildings: { name: string; live: boolean; reason: string };
-    parcels: { name: string; live: boolean; reason: string };
+    parcels: { name: string; live: boolean; reason: string; kind: LandSourceKind | null; geocode: boolean };
     poi: { name: string; live: boolean; reason: string; providers: string[] };
   };
 }
@@ -58,12 +60,17 @@ export function createAdapters(env: AdapterEnv): AdapterBundle {
       ? new MockBuildingSource()
       : new UnconfiguredBuildingSource();
 
+  // 인접 농지 소스: VWORLD_API_KEY 가 있으면 브이월드(연속지적도)를 우선 쓰고,
+  // 없으면 기존 DATA_GO_KR_API_KEY 하나로 호출되는 팜맵(농경지 전자지도)을 자동 사용한다.
+  const farmmapLive = Boolean(env.dataGoKrKey) && !allowMock && !env.vworldKey;
   const parcelLive = Boolean(env.vworldKey) && !allowMock;
   const parcels: ParcelSource = parcelLive
     ? new VWorldParcelSource(env.vworldKey as string, env.vworldDomain ?? "localhost")
-    : allowMock
-      ? new MockParcelSource()
-      : new UnconfiguredParcelSource();
+    : farmmapLive
+      ? new FarmmapParcelSource(env.dataGoKrKey as string, { kakaoKey: env.kakaoRestKey })
+      : allowMock
+        ? new MockParcelSource()
+        : new UnconfiguredParcelSource();
 
   const providers: PoiProviderAdapter[] = [];
   if (!allowMock) {
@@ -108,11 +115,17 @@ export function createAdapters(env: AdapterEnv): AdapterBundle {
       parcels: {
         name: parcels.name,
         live: parcels.live,
-        reason: parcels.live
+        kind: parcels.kind ?? null,
+        geocode: Boolean(env.vworldKey || env.kakaoRestKey),
+        reason: parcelLive
           ? "VWorld 연속지적도 사용"
-          : allowMock
-            ? "목업(테스트 전용)"
-            : "VWORLD_API_KEY 미연동 — 인접 농지 미조회(가짜 필지 없음)",
+          : farmmapLive
+            ? env.kakaoRestKey
+              ? "팜맵 판독(농경지 전자지도) 사용 — 지번 좌표는 카카오 주소검색"
+              : "팜맵 판독 사용 — KAKAO_REST_API_KEY 미설정으로 지번 좌표를 얻지 못하면 제한"
+            : allowMock
+              ? "목업(테스트 전용)"
+              : "인접 농지 소스 미연동 — DATA_GO_KR_API_KEY(팜맵)·VWORLD_API_KEY 가 없어 인접 농지 미조회(가짜 필지 없음)",
       },
       poi: {
         name: poi.name,

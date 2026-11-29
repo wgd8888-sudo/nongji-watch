@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createStore, getRegionSyncInfo, getStoreInfo } from "@/lib/store";
-import { getDataMode, getEnvStatus, getLandStatus, getSourceStatus } from "@/lib/config/env";
+import { getDataMode, getEnvStatus, getLandStatus, getParcelSourceInfo, getSourceStatus } from "@/lib/config/env";
 import { REGIONS } from "@/lib/config/regions";
 import {
   DEFAULT_MAX_PLAT_AREA_M2,
@@ -26,6 +26,7 @@ export async function GET() {
   return NextResponse.json({
     dataMode: getDataMode(),
     landStatus: getLandStatus(),
+    parcelSource: getParcelSourceInfo(),
     sources: getSourceStatus(),
     store: getStoreInfo(),
     regionSync: {

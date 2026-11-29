@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createStore } from "@/lib/store";
 import { filterCandidates, parseFilter } from "@/lib/server/query";
-import { getDataMode, getLandStatus } from "@/lib/config/env";
+import { getDataMode, getLandStatus, getParcelSourceInfo } from "@/lib/config/env";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -27,6 +27,7 @@ export async function GET(request: Request) {
         filtered: candidates.length,
         dataMode: getDataMode(),
         landStatus: getLandStatus(),
+        parcelSource: getParcelSourceInfo(),
         fetchedAt: new Date().toISOString(),
       },
       { headers: { "Cache-Control": CANDIDATES_CACHE_CONTROL } },

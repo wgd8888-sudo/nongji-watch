@@ -21,10 +21,10 @@
 | 조회 기간 | 기준일로부터 **최근 18개월** 기본, 1~60개월 파라미터 조정 |
 | 대상 지역 | **접속자 위치 기반**: `📍 내 위치로 인근 시군구 찾기`(브라우저 Geolocation + 카카오 지역 판별)로 현재 시군구와 반경 40km·거리순 인근 시군구(최대 4곳)를 골라 실행. 위치 권한이 없으면 기존 **충북 진천군(43750)·음성군(43770)** 기본 유지 |
 | 소규모 필터 | 근린생활시설 1·2종 + 대지면적 **30~200평(99~661㎡)** 기본, 평 단위로 조정. 인허가 값과 건축물대장 값을 교차 확인(실행당 40건 상한) |
-| 인접 농지 | VWorld 연속지적도 기준 반경 **25~30m**(기본 30m) 내 `전`·`답`·`과`, **상가 필지(동일 PNU) 제외** |
+| 인접 농지 | **VWORLD_API_KEY 가 있으면 브이월드 연속지적도, 없으면 팜맵 판독**(`DATA_GO_KR_API_KEY`)을 자동 사용. 반경 **25~30m**(기본 30m) 내 `전`·`답`·`과`, **상가 필지(동일 PNU) 제외**. 거리는 **건물 필지 경계 ↔ 이웃 필지 경계** 기준 |
 | 지도 검증 | 네이버(NAVER API HUB / 기존 개발자센터)·카카오·구글 Places 교차 검증, 재시도·호출 간격·타임아웃 |
 | 상호 표시 | 인허가 상호 우선, 인허가 시점에 상호가 없으면(`(상호 없음)`) 지도 POI 상호를 대표 상호로 표시. 표·검색·CSV·Markdown에 동일 적용 |
-| 상태 플래그 | `verified` / `manual_needed` / `api_error` / `unconfigured`(미연동) 를 후보·제공자 단위로 표시 |
+| 상태 플래그 | `verified` / `pending`(수집 대기) / `manual_needed` / `api_error` / `unconfigured`(미연동) 를 후보·제공자 단위로 표시 |
 | 스코어링 | 지도 매칭 30 · 대지 대비 연면적 밀도 25 · 인접 필지 수 25 · `전` 포함 20 = 100점 |
 | 저장 | **Firebase Firestore(Spark)** 또는 로컬 JSON 폴백, PNU 기준 **UPSERT(중복 방지)** |
 | 시군구 캐시 | `nongji_region_sync/{sigunguCd}` 에 수집 이력 — 같은 시군구는 **24시간에 한 번만** 외부 API 호출, 3분 동시 실행 락, 실패 시 10분 쿨다운 |
@@ -38,6 +38,14 @@
 > 수집 예산 28초·전체 예산 50초(`PIPELINE_TIME_BUDGET_MS`)로 끊어 Vercel Hobby(함수 60초)에서 504가 나지 않게 했습니다.
 > 파이프라인 실행 API는 `POST /api/pipeline`, `POST /api/pipeline/run`, `POST /api/run` 세 경로를 모두 지원합니다.
 > `GET /api/pipeline`(=`GET /api/run`)은 외부 호출 없이 시군구 캐시 상태(최근 수집·다음 갱신 가능 시각)를 돌려줍니다.
+>
+> **인접 농지(팜맵) 채우기**: 팜맵은 응답이 1콜당 약 1초라 후보 73건 × (반경 1콜 + 자기 필지 경계 1콜 + 상세 최대 8콜)을
+> 함수 60초 한 번에 다 채울 수 없습니다. 파이프라인은 남은 시간 안에서 채우고 나머지를 `pending`(수집 대기)으로 남기며,
+> `POST /api/enrich`(대시보드·파이프라인 화면의 **인접 농지 채우기** 버튼)가 45초씩 나눠 이어서 채우고 점수를 다시 계산합니다.
+> `GET /api/enrich`는 외부 호출 없이 남은 건수만 알려줍니다.
+>
+> **출처 표기**: 팜맵은 지적공부상 지목이 아니라 2020~2022년 항공영상 기준 **경작 판독**(01논·02밭·03과수, 04시설 제외)입니다.
+> 화면 배지·후보 상세·CSV(`농지출처`)·Markdown 리포트에 `출처: 팜맵 판독`으로 표시합니다.
 
 ### 위치 기반 인근 시군구
 
@@ -96,12 +104,12 @@ npm start            # 프로덕션 서버
 
 | 키 | 필수 | 용도 |
 | --- | --- | --- |
-| `DATA_GO_KR_API_KEY` | 수집 | 건축HUB 건축인허가정보·건축물대장 (data.go.kr 활용신청) |
-| `VWORLD_API_KEY` | 수집 | 연속지적도 필지 조회·지번 지오코딩 |
+| `DATA_GO_KR_API_KEY` | 수집 | 건축HUB 건축인허가정보·건축물대장 + **팜맵 조회 서비스**(인접 농지 판독, 자동승인) |
+| `VWORLD_API_KEY` | 선택 | 연속지적도 필지 조회 — **있으면 팜맵보다 우선** 사용 |
 | `VWORLD_DOMAIN` | 선택 | VWorld 콘솔 등록 도메인 (기본 `localhost`) |
 | `NAVER_API_HUB_CLIENT_ID` / `_SECRET` | 지도 | NAVER API HUB 지역 검색 (**2026-07-31 이후 신규 발급 경로**) |
 | `NAVER_CLIENT_ID` / `_SECRET` | 지도 | 기존 openapi.naver.com 지역 검색 (기존 키만 동작) |
-| `KAKAO_REST_API_KEY` | 지도 | 카카오 로컬 키워드 검색 |
+| `KAKAO_REST_API_KEY` | 지도 | 카카오 로컬 키워드 검색 + **팜맵 지번→좌표 지오코딩**(주소검색) |
 | `GOOGLE_MAPS_API_KEY` | 지도 | Google Places API (New) — 보조 검증, 호출 과금 |
 | `FIREBASE_PROJECT_ID` / `FIREBASE_API_KEY` | 저장 | Firestore REST 저장 (Spark 무료 플랜) |
 | `FIREBASE_COLLECTION` | 선택 | 기본 `nongji_candidates` |
@@ -109,6 +117,7 @@ npm start            # 프로덕션 서버
 | `REGION_SYNC_TTL_HOURS` | 선택 | 시군구 재수집 주기 기본 `24` (최소 10분) |
 | `REGION_SYNC_LOCK_MINUTES` | 선택 | 동시 실행 락 유지 기본 `3` |
 | `REGION_SYNC_FAILED_RETRY_MINUTES` | 선택 | 수집 실패 후 재시도 대기 기본 `10` |
+| `ENRICH_TIME_BUDGET_MS` | 선택 | 인접 농지 채우기 1회 시간 예산 기본 `45000` (최대 55000) |
 | `LOCAL_STORE_PATH` | 선택 | 로컬 저장 경로 기본 `.data/candidates.json` |
 | `LOCAL_REGION_SYNC_PATH` | 선택 | 로컬 캐시 경로 기본 `.data/region-sync.json` |
 
@@ -142,7 +151,7 @@ service cloud.firestore {
 건축물대장(면적·용도 보강)      ──┤
                                  ├─► 소규모 근생 필터 ─► PNU 확정
                                  │
-VWorld 연속지적도 ── 반경 25~30m ─┴─► 인접 전·답·과 1:N (자기 필지 제외)
+팜맵 판독 / VWorld 연속지적도 ─ 반경 25~30m ─┴─► 인접 전·답·과 1:N (자기 필지 제외)
                                             │
 네이버/카카오/구글 지도 POI ── 이름·주소·거리 매칭 ─► 검증 상태
                                             │
@@ -180,15 +189,17 @@ src/
     adapters/                 수집·필지·POI 어댑터 (live/mock 분리)
       building-permit.ts      건축HUB 인허가·건축물대장
       land-vworld.ts          VWorld 연속지적도·지오코딩
+      land-farmmap.ts         팜맵 판독(data.go.kr 15057368) · EPSG:5179 변환 · 경계 거리
       poi/{naver,kakao,google}.ts
     config/                   지역·옵션·환경변수 상태 (sigungu-coords: 전국 시군구 269곳 좌표, bjdong-dynamic: 법정동 동적 조회)
     mock/                     결정적 목업 데이터
     pipeline/runner.ts        6단계 오케스트레이션
+    enrich.ts                 인접 농지 이어 채우기(팜맵, 60초 예산·재개 가능)
     store/                    Firestore REST · 로컬 JSON · UPSERT 병합
     report/                   CSV · Markdown
     scoring.ts                순수 스코어 함수
     filter.ts / pnu.ts / date-range.ts / geo.ts
-    __tests__/                vitest 52건
+    __tests__/                vitest 167건
 ```
 
 ## 테스트 범위
@@ -205,11 +216,15 @@ src/
 - 네이버 POI: NAVER API HUB/기존 엔드포인트·헤더, 좌표계 처리
 - 전국 시군구 269곳 코드·중심 좌표 정합성, 인근 시군구 거리순 선별(반경·개수·대한민국 밖 좌표)
 - 카카오 좌표→시군구 판별(법정동 우선·행정동 대체·키 없음), 법정동 동적 조회(정적 우선·캐시·실패 시 추정)
+- 팜맵: JSON/XML 분기 파싱(NODATA·필수값·키 오류 봉투), 판독코드 정규화(01→답·02→전·03→과·04 제외), EPSG:5179 변환(실측 좌표 대조), 경계 면적·경계↔경계 거리, 자기 필지·시설·중복 PNU 제외
+- 인접 농지 채우기: pending 후보만 처리, 점수 재계산, 누적 수집 횟수 보존, 시군구 범위 제한
+- 시군구 캐시: 인접 농지 소스 지문(sourceKey)이 바뀌면 24시간 캐시를 무시하고 다시 수집
 
 ## 데이터 출처
 
 - 건축HUB 건축인허가정보 / 건축물대장정보 — 공공데이터포털 (data.go.kr)
 - 연속지적도 — VWorld (vworld.kr)
+- 팜맵(농경지 전자지도) — 농림수산식품교육문화정보원 「팜 맵 조회 서비스」 (data.go.kr 15057368, 2020~2022 항공영상 판독)
 - 지역 검색 — NAVER API HUB (naverapihub.apigw.ntruss.com), 카카오 로컬, Google Places
 
 각 API의 이용약관·호출 한도를 준수해 사용하세요. 지도 API 결과의 저장·가공은 각 제공자 약관을 따릅니다.

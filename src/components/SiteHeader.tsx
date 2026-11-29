@@ -14,6 +14,7 @@ const NAV = [
 interface ConfigResponse {
   dataMode: DataMode;
   landStatus?: "live" | "unconfigured";
+  parcelSource?: { kind: "vworld" | "farmmap" | null; name: string; label: string; live: boolean };
   store: { kind: string; name: string };
 }
 
@@ -35,15 +36,21 @@ export function SiteHeader() {
   }, []);
 
   const live = config?.dataMode === "live";
+  const landTag =
+    config?.parcelSource?.kind === "farmmap"
+      ? "농지 팜맵 판독"
+      : config?.parcelSource?.kind === "vworld"
+        ? "농지 연속지적도"
+        : "농지 미연동";
   const label =
     config === null
       ? "확인 중"
       : config.dataMode === "live"
-        ? "실데이터"
+        ? `실데이터 · ${landTag}`
         : config.dataMode === "mixed"
           ? config.landStatus === "unconfigured"
             ? "실데이터 · 농지 미연동"
-            : "일부 실데이터"
+            : `일부 실데이터 · ${landTag}`
           : config.dataMode === "mock"
             ? "목업(테스트)"
             : "실데이터 미연동";

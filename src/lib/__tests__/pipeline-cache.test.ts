@@ -99,6 +99,8 @@ describe("시군구 24시간 캐시 (파이프라인)", () => {
       runId: "seed",
       now,
       candidateCount: 3,
+      // 목업 어댑터 실행의 소스 지문 (실제 소스와 같아야 캐시로 건너뛴다)
+      sourceKey: "none:v1",
     });
 
     const summary = await runPipeline(
@@ -112,6 +114,39 @@ describe("시군구 24시간 캐시 (파이프라인)", () => {
     expect(summary.candidates.every((c) => c.sigunguCode === "43770")).toBe(true);
     expect(summary.stages.find((s) => s.stage === "cache")?.status).toBe("partial");
     expect(summary.nextSyncAt).not.toBeNull();
+  });
+
+  it("인접 농지 소스가 바뀌면 24시간 캐시가 남아 있어도 다시 수집한다", async () => {
+    const regionSync = new MemoryRegionSyncStore();
+    const { calls, bundle } = counting(createAdapters({ allowMock: true }));
+    const now = new Date("2026-11-30T00:00:00Z");
+
+    await regionSync.acquire({ sigunguCd: "43770", regionName: "음성군", runId: "seed", now });
+    await regionSync.complete({
+      sigunguCd: "43770",
+      regionName: "음성군",
+      runId: "seed",
+      now,
+      candidateCount: 3,
+      sourceKey: "none:v1",
+    });
+
+    // farmmap 소스로 간주되는 어댑터 번들
+    const bundleWithSource: AdapterBundle = {
+      ...bundle,
+      parcels: { ...bundle.parcels, kind: "farmmap" },
+      status: { ...bundle.status, parcels: { ...bundle.status.parcels, kind: "farmmap" } },
+    };
+
+    const summary = await runPipeline(
+      { baseDate: "2026-11-29", regionCodes: ["43770"] },
+      { adapters: bundleWithSource, store: new LocalJsonStore(tempPath()), regionSync, allowMock: true, now: () => now },
+    );
+
+    expect(summary.executedRegions.map((r) => r.sigunguCd)).toEqual(["43770"]);
+    expect(summary.cachedRegions).toHaveLength(0);
+    expect(summary.executedRegions[0].message).toContain("이번 실행에서 수집 완료");
+    expect(calls.permits).toBe(1);
   });
 
   it("다른 실행이 3분 락을 잡은 시군구는 수집하지 않는다", async () => {

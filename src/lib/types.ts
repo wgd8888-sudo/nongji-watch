@@ -8,9 +8,10 @@
 /**
  * 외부 데이터/검증 상태 플래그
  * - unconfigured: 외부 키 미연동으로 조회하지 않음 (가짜 데이터를 만들지 않은 상태)
+ * - pending: 소스는 연동되어 있지만 이번 실행의 시간 예산을 넘겨 아직 조회하지 않음 (인접 농지 채우기로 이어서 수집)
  * - mock: 단위 테스트에서만 쓰는 목업 (운영 경로에서는 생성되지 않는다)
  */
-export type DataStatus = "verified" | "mock" | "manual_needed" | "api_error" | "unconfigured";
+export type DataStatus = "verified" | "mock" | "manual_needed" | "api_error" | "unconfigured" | "pending";
 
 /**
  * 데이터 모드 요약
@@ -23,6 +24,9 @@ export type DataMode = "live" | "mixed" | "unconfigured" | "mock";
 
 /** 지도(POI) 검증 제공자 */
 export type PoiProvider = "naver" | "kakao" | "google" | "mock";
+
+/** 인접 농지(필지) 소스 종류 */
+export type LandSourceKind = "vworld" | "farmmap";
 
 /** 시군구 설정 단위 */
 export interface Region {
@@ -169,6 +173,8 @@ export interface Candidate {
   poi: PoiSummary;
   /** 인접 농지 1:N */
   farmlands: FarmlandParcel[];
+  /** 인접 농지 출처 — farmmap(팜맵 판독) · vworld(연속지적도). 없으면 옛 문서 */
+  landSource?: LandSourceKind;
   farmlandStats: {
     total: number;
     jeon: number;

@@ -91,6 +91,7 @@ export function selectAdjacentFarmlands<T extends { pnu: string; jimok: string; 
       if (!source || !target) return true;
       return target !== source;
     })
-    .filter((p) => p.distanceM > 0 && p.distanceM <= radiusM)
+    // 거리 0 은 자기 필지가 아니라 "경계가 맞닿은 이웃 필지"다(자기 필지는 PNU 로 먼저 제외한다).
+    .filter((p) => p.distanceM >= 0 && p.distanceM <= radiusM)
     .sort((a, b) => a.distanceM - b.distanceM);
 }

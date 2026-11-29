@@ -84,6 +84,45 @@ describe("시군구 24시간 캐시 판단", () => {
   });
 });
 
+describe("수집 소스 지문(sourceKey)", () => {
+  it("소스가 같으면 캐시, 다르면 다시 수집한다", () => {
+    // record() 는 2026-11-29 00:03 수집 · 11-30 00:03 까지 캐시 → 그 안의 시각으로 판단
+    const now = new Date("2026-11-29T12:00:00Z");
+    const completed = record({ sourceKey: "farmmap:v1" });
+    expect(decideRegion(completed, now, TTL, LOCK, "farmmap:v1").decision).toBe("cached");
+    const changed = decideRegion(completed, now, TTL, LOCK, "vworld:v1");
+    expect(changed.decision).toBe("acquired");
+    expect(changed.message).toContain("소스");
+  });
+
+  it("소스 지문을 넘기지 않으면 예전처럼 24시간 캐시만 본다", () => {
+    const now = new Date("2026-11-29T12:00:00Z");
+    expect(decideRegion(record({ sourceKey: "farmmap:v1" }), now, TTL, LOCK).decision).toBe("cached");
+  });
+
+  it("저장된 지문이 없던 문서는 소스가 정해지면 다시 수집한다", () => {
+    const now = new Date("2026-11-29T12:00:00Z");
+    expect(decideRegion(record(), now, TTL, LOCK, "farmmap:v1").decision).toBe("acquired");
+  });
+
+  it("complete 기록에 소스 지문이 저장된다", async () => {
+    const store = new MemoryRegionSyncStore();
+    const now = new Date("2026-11-30T00:00:00Z");
+    await store.acquire({ sigunguCd: "43750", regionName: "진천군", runId: "run-1", now, sourceKey: "farmmap:v1" });
+    const saved = await store.complete({
+      sigunguCd: "43750",
+      regionName: "진천군",
+      runId: "run-1",
+      now,
+      candidateCount: 5,
+      sourceKey: "farmmap:v1",
+    });
+    expect(saved.sourceKey).toBe("farmmap:v1");
+    const reloaded = await store.get("43750");
+    expect(reloaded?.sourceKey).toBe("farmmap:v1");
+  });
+});
+
 describe("메모리 시군구 캐시 (24시간 캐시 · 동시 실행 락)", () => {
   it("첫 실행은 수집하고, 완료 후 24시간은 캐시로 건너뛴다", async () => {
     const store = new MemoryRegionSyncStore(TTL, LOCK);

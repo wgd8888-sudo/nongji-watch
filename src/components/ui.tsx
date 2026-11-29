@@ -8,6 +8,7 @@ const statusStyles: Record<DataStatus, string> = {
   manual_needed: "bg-sky-500/10 text-sky-300 border-sky-500/30",
   api_error: "bg-rose-500/10 text-rose-300 border-rose-500/30",
   unconfigured: "bg-slate-500/10 text-slate-300 border-slate-500/30",
+  pending: "bg-amber-500/10 text-amber-300 border-amber-500/30",
 };
 
 export function StatusBadge({ status, label }: { status: DataStatus; label?: string }) {
@@ -102,14 +103,26 @@ export function Progress({ value, max, color }: { value: number; max: number; co
   );
 }
 
-export function LandStatusNote({ landStatus, className = "" }: { landStatus?: DataStatus; className?: string }) {
+export function LandStatusNote({
+  landStatus,
+  sourceLabel,
+  className = "",
+}: {
+  landStatus?: DataStatus;
+  /** "팜맵 판독" · "연속지적도" */
+  sourceLabel?: string;
+  className?: string;
+}) {
   if (landStatus === "verified") return null;
+  const source = sourceLabel ?? "인접 농지";
   const text =
     landStatus === "api_error"
-      ? "인접 농지(연속지적도): 조회 실패 — 수동 확인 필요"
+      ? `인접 농지(${source}): 조회 실패 — 수동 확인 필요`
       : landStatus === "mock"
-        ? "인접 농지(연속지적도): 테스트 목업 값 (실제 필지 아님)"
-        : "인접 농지(연속지적도): 브이월드 키 미연동으로 미조회 (건축인허가·카카오 실영업은 100% 실데이터)";
+        ? "인접 농지: 테스트 목업 값 (실제 필지 아님)"
+        : landStatus === "pending"
+          ? `인접 농지(${source}): 수집 대기 — '인접 농지 채우기'로 이어서 조회합니다`
+          : `인접 농지(${source}): 소스 미연동으로 미조회 (건축인허가·카카오 실영업은 100% 실데이터)`;
   return (
     <p className={`text-[11px] leading-relaxed text-ink-faint ${className}`}>
       {text}

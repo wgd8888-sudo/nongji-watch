@@ -34,6 +34,11 @@ export interface RegionSyncRecord {
   updatedAt: string;
   dongs?: CachedDong[];
   dongSource?: string;
+  /**
+   * 수집에 쓴 인접 농지 소스 지문(예: "farmmap:v1").
+   * 소스가 바뀌면(미연동 → 팜맵 등) 24시간 캐시가 남아 있어도 그 시군구를 다시 수집한다.
+   */
+  sourceKey?: string | null;
 }
 
 /** acquired = 이번 실행에서 실제 수집, 나머지는 외부 API 호출 없이 건너뜀 */
@@ -59,6 +64,8 @@ export interface RegionAcquireInput {
   regionName: string;
   runId: string;
   now?: Date;
+  /** 현재 실행의 인접 농지 소스 지문 — 저장된 값과 다르면 캐시를 무시하고 다시 수집한다. */
+  sourceKey?: string | null;
 }
 
 export interface RegionAcquireResult {
@@ -80,6 +87,7 @@ export interface RegionCompleteInput {
   candidateCount: number;
   dongs?: CachedDong[];
   dongSource?: string;
+  sourceKey?: string | null;
 }
 
 export interface RegionFailInput {
@@ -152,6 +160,7 @@ export function decideRegion(
   now: Date,
   ttlMs: number,
   lockMs: number,
+  sourceKey?: string | null,
 ): { decision: RegionDecision; message: string } {
   const nowMs = now.getTime();
   if (!record) return { decision: "acquired", message: "첫 수집 — 외부 API 조회" };
@@ -170,6 +179,17 @@ export function decideRegion(
       return { decision: "cooldown", message: "최근 수집 실패 — 재시도 대기 중" };
     }
     return { decision: "acquired", message: "재시도 대기 시간 경과 — 다시 수집" };
+  }
+
+  // 수집 소스(인접 농지 어댑터)가 바뀌었으면 캐시가 남아 있어도 다시 수집한다.
+  if (sourceKey !== undefined && sourceKey !== null) {
+    const stored = record.sourceKey ?? null;
+    if (stored !== sourceKey) {
+      return {
+        decision: "acquired",
+        message: `수집 소스가 바뀌어 다시 수집 (${stored ?? "기존"} → ${sourceKey})`,
+      };
+    }
   }
 
   const last = parseTime(record.lastSyncedAt) ?? parseTime(record.completedAt);
@@ -260,7 +280,7 @@ export abstract class BaseRegionSyncStore implements RegionSyncStore {
     const now = input.now ?? new Date();
     const nowISO = now.toISOString();
     const existing = await this.get(input.sigunguCd);
-    const verdict = decideRegion(existing, now, this.ttlMs, this.lockMs);
+    const verdict = decideRegion(existing, now, this.ttlMs, this.lockMs, input.sourceKey);
 
     if (verdict.decision !== "acquired") {
       return {
@@ -289,6 +309,7 @@ export abstract class BaseRegionSyncStore implements RegionSyncStore {
       updatedAt: nowISO,
       dongs: existing?.dongs,
       dongSource: existing?.dongSource,
+      sourceKey: input.sourceKey ?? existing?.sourceKey ?? null,
     };
 
     const acquired = await this.putIfUnchanged(input.sigunguCd, running, existing);
@@ -307,7 +328,7 @@ export abstract class BaseRegionSyncStore implements RegionSyncStore {
 
     // 다른 요청이 먼저 락을 잡았다 → 실제 상태를 다시 읽어 그에 맞게 건너뛴다.
     const latest = await this.get(input.sigunguCd);
-    const again = decideRegion(latest, now, this.ttlMs, this.lockMs);
+    const again = decideRegion(latest, now, this.ttlMs, this.lockMs, input.sourceKey);
     return {
       sigunguCd: input.sigunguCd,
       regionName: input.regionName,
@@ -338,6 +359,7 @@ export abstract class BaseRegionSyncStore implements RegionSyncStore {
       updatedAt: nowISO,
       dongs: input.dongs ?? current?.dongs,
       dongSource: input.dongSource ?? current?.dongSource,
+      sourceKey: input.sourceKey ?? current?.sourceKey ?? null,
     };
     await this.saveOwned(record, input.runId);
     return record;

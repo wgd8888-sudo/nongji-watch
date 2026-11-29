@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { Candidate, UpsertResult } from "../types";
-import type { CandidateStore } from "./types";
+import type { CandidateStore, UpsertOptions } from "./types";
 import { mergeCandidate, sortCandidates } from "./types";
 import { sanitizeCandidate, sanitizeCandidates } from "./sanitize";
 
@@ -68,8 +68,9 @@ export class LocalJsonStore implements CandidateStore {
     return run;
   }
 
-  async upsert(candidates: Candidate[]): Promise<UpsertResult> {
+  async upsert(candidates: Candidate[], options: UpsertOptions = {}): Promise<UpsertResult> {
     return this.enqueue(async () => {
+      const incrementSeen = options.incrementSeen !== false;
       const store = await this.load();
       let inserted = 0;
       let updated = 0;
@@ -77,7 +78,7 @@ export class LocalJsonStore implements CandidateStore {
       for (const candidate of candidates) {
         const existing = store[candidate.id];
         if (existing) {
-          store[candidate.id] = mergeCandidate(existing, candidate);
+          store[candidate.id] = mergeCandidate(existing, candidate, incrementSeen);
           updated += 1;
         } else {
           store[candidate.id] = { ...candidate, seenCount: candidate.seenCount || 1 };

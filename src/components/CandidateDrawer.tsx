@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import Link from "next/link";
 import type { Candidate } from "@/lib/types";
 import { GradeBadge, Progress, SectionLabel, StatusBadge } from "./ui";
-import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
+import { DATA_STATUS_LABEL, GRADE_LABEL, LAND_SOURCE_LABEL } from "@/lib/constants";
 import { resolveDisplayName } from "@/lib/display-name";
 import { formatDateTime, formatNumber } from "@/lib/format";
 
@@ -196,18 +196,33 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
             <div className="flex items-center justify-between">
               <SectionLabel>인접 농지 (1:N)</SectionLabel>
               {candidate.landStatus && candidate.landStatus !== "verified" ? (
-                <StatusBadge status={candidate.landStatus} label={candidate.landStatus === "unconfigured" ? "미조회" : undefined} />
+                <StatusBadge
+                  status={candidate.landStatus}
+                  label={
+                    candidate.landStatus === "unconfigured"
+                      ? "미조회"
+                      : candidate.landStatus === "pending"
+                        ? "수집 대기"
+                        : undefined
+                  }
+                />
               ) : (
                 <span className="text-[11px] text-ink-faint">
                   {candidate.farmlandStats.total}필지 · 전 {candidate.farmlandStats.jeon} · 답{" "}
                   {candidate.farmlandStats.dap} · 과 {candidate.farmlandStats.gwa}
+                  {candidate.landSource ? ` · ${LAND_SOURCE_LABEL[candidate.landSource]}` : ""}
                 </span>
               )}
             </div>
-            {candidate.landStatus === "unconfigured" ? (
+            {candidate.landStatus === "pending" ? (
+              <p className="mt-3 rounded-lg border border-amber-500/25 bg-amber-500/[0.05] px-3 py-2.5 text-[11.5px] leading-relaxed text-amber-200/80">
+                인접 농지: 아직 수집하지 않았습니다(수집 대기). 파이프라인 화면의 &lsquo;인접 농지 채우기&rsquo;를 실행하면
+                이 후보의 인접 필지가 채워지고 점수가 다시 계산됩니다.
+              </p>
+            ) : candidate.landStatus && candidate.landStatus !== "verified" ? (
               <p className="mt-3 rounded-lg border border-line-soft bg-canvas/40 px-3 py-2.5 text-[11.5px] leading-relaxed text-ink-faint">
-                인접 농지(연속지적도): 브이월드 키 미연동으로 미조회 — 가짜 필지를 만들지 않았습니다. 건축인허가·카카오
-                실영업은 100% 실데이터입니다.
+                인접 농지: 조회하지 못했습니다({DATA_STATUS_LABEL[candidate.landStatus]}) — 가짜 필지를 만들지
+                않았습니다. 건축인허가·카카오 실영업은 100% 실데이터입니다.
                 {candidate.legacyMockParcels
                   ? ` (이전 목업 필지 ${candidate.legacyMockParcels}건은 표시하지 않습니다)`
                   : ""}
@@ -254,6 +269,11 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                     ))}
                   </tbody>
                 </table>
+                <p className="border-t border-line-soft px-3 py-2 text-[10.5px] text-ink-faint">
+                  {candidate.landSource === "farmmap"
+                    ? "출처: 팜맵 판독 — 2020~2022년 항공영상 기준 경작 판독값이며 지적공부상 지목이 아닙니다. 거리는 건물 좌표에서 필지 경계까지입니다."
+                    : "출처: 연속지적도 — 거리는 필지 중심까지입니다."}
+                </p>
               </div>
             )}
           </section>
