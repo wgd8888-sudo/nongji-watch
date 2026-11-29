@@ -22,7 +22,7 @@ const DEFAULT_CONCURRENCY = 6;
  * 공공데이터포털은 초당 요청 제한을 둔다(초과 시 HTTP 429 LIMITED_NUMBER_OF_SERVICE_REQUESTS_PER_SECOND).
  * 개발계정에서 동시 8개로 물리치면 429가 나므로 호출 간격을 70ms(초당 약 14건)로 벌린다.
  */
-const REQUEST_INTERVAL_MS = 130;
+const REQUEST_INTERVAL_MS = 110;
 
 function pick(record: Record<string, string>, names: string[]): string | null {
   for (const name of names) {
@@ -244,7 +244,7 @@ export class DataGoKrBuildingSource implements BuildingSource {
     const maxPages = this.options.maxPages ?? 2;
     const numOfRows = this.options.numOfRows ?? 100;
     const concurrency = this.options.concurrency ?? DEFAULT_CONCURRENCY;
-    const deadline = Date.now() + (this.options.timeBudgetMs ?? 24000);
+    const deadline = Date.now() + (this.options.timeBudgetMs ?? 28000);
 
     const messages: string[] = [];
     const details: string[] = [];
