@@ -8,6 +8,13 @@ import { EmptyState, GradeBadge, ScoreDial, Spinner, StatCard, StatusBadge } fro
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { todayISO } from "@/lib/config/options";
 import { GRADE_LABEL } from "@/lib/constants";
+import {
+  NAME_FILTER_OPTIONS,
+  candidateSearchText,
+  matchesNameFilter,
+  resolveDisplayName,
+  type NameFilter,
+} from "@/lib/display-name";
 
 interface CandidatesResponse {
   candidates: Candidate[];
@@ -33,6 +40,7 @@ export function Dashboard() {
 
   const [regionFilter, setRegionFilter] = useState<string[]>([]);
   const [gradeFilter, setGradeFilter] = useState<string[]>([]);
+  const [nameFilter, setNameFilter] = useState<NameFilter>("all");
   const [query, setQuery] = useState("");
 
   const [baseDate, setBaseDate] = useState(todayISO());
@@ -106,17 +114,33 @@ export function Dashboard() {
     }
   }, [baseDate, months, minPyeong, maxPyeong, radiusM, runRegions, load]);
 
-  const filtered = useMemo(() => {
+  // 상호 필터는 마지막에 적용해, 버튼 옆 숫자가 현재 지역·등급·검색 조건 안의 건수를 보여주게 한다.
+  const scoped = useMemo(() => {
     return candidates.filter((candidate) => {
       if (regionFilter.length > 0 && !regionFilter.includes(candidate.sigunguCode)) return false;
       if (gradeFilter.length > 0 && !gradeFilter.includes(candidate.score.grade)) return false;
       if (query.trim()) {
-        const haystack = `${candidate.buildingName} ${candidate.address} ${candidate.jibun} ${candidate.pnu ?? ""}`.toLowerCase();
+        // 지도 POI에서 확인된 상호도 검색된다 (인허가 상호가 없어도 상호로 찾을 수 있게).
+        const haystack = candidateSearchText(candidate);
         if (!haystack.includes(query.trim().toLowerCase())) return false;
       }
       return true;
     });
   }, [candidates, regionFilter, gradeFilter, query]);
+
+  const nameCounts = useMemo(
+    () => ({
+      all: scoped.length,
+      with: scoped.filter((candidate) => matchesNameFilter(candidate, "with")).length,
+      without: scoped.filter((candidate) => matchesNameFilter(candidate, "without")).length,
+    }),
+    [scoped],
+  );
+
+  const filtered = useMemo(
+    () => scoped.filter((candidate) => matchesNameFilter(candidate, nameFilter)),
+    [scoped, nameFilter],
+  );
 
   const stats = useMemo(() => {
     const high = filtered.filter((c) => c.score.grade === "high").length;
@@ -221,6 +245,28 @@ export function Dashboard() {
             ))}
           </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-medium text-ink-faint">상호</span>
+            {NAME_FILTER_OPTIONS.map((option) => {
+              const active = nameFilter === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => setNameFilter(option.value)}
+                  className={`rounded-full border px-3 py-1 text-[11.5px] transition-colors ${
+                    active
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                      : "border-line text-ink-faint hover:text-ink-dim"
+                  }`}
+                >
+                  {option.label}
+                  <span className="ml-1.5 text-[10.5px] opacity-70">{nameCounts[option.value]}</span>
+                </button>
+              );
+            })}
+          </div>
+
           <div className="ml-auto flex items-center gap-2">
             <input
               value={query}
@@ -228,12 +274,13 @@ export function Dashboard() {
               placeholder="상호 · 주소 · PNU 검색"
               className="w-56 rounded-lg border border-line bg-canvas/60 px-3 py-1.5 text-[12px] text-ink outline-none placeholder:text-ink-faint focus:border-emerald-500/40"
             />
-            {(regionFilter.length > 0 || gradeFilter.length > 0 || query) ? (
+            {(regionFilter.length > 0 || gradeFilter.length > 0 || nameFilter !== "all" || query) ? (
               <button
                 type="button"
                 onClick={() => {
                   setRegionFilter([]);
                   setGradeFilter([]);
+                  setNameFilter("all");
                   setQuery("");
                 }}
                 className="text-[11px] text-ink-faint underline-offset-2 hover:text-ink-dim hover:underline"
@@ -386,11 +433,42 @@ export function Dashboard() {
                     <td className="px-3 py-3">
                       <GradeBadge grade={candidate.score.grade} />
                     </td>
-                    <td className="max-w-[320px] px-3 py-3">
-                      <div className="truncate font-medium text-ink">{candidate.buildingName}</div>
-                      <div className="mt-0.5 truncate text-[11px] text-ink-faint">
-                        {candidate.address || `${candidate.sigunguName} ${candidate.legalDongName} ${candidate.jibun}`}
-                      </div>
+                    <td className="max-w-[340px] px-3 py-3">
+                      {(() => {
+                        const display = resolveDisplayName(candidate);
+                        const address =
+                          candidate.address ||
+                          `${candidate.sigunguName} ${candidate.legalDongName} ${candidate.jibun}`;
+                        return (
+                          <>
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`truncate ${
+                                  display.source === "poi"
+                                    ? "font-semibold text-emerald-200"
+                                    : display.source === "none"
+                                      ? "font-medium text-ink-faint"
+                                      : "font-medium text-ink"
+                                }`}
+                              >
+                                {display.name}
+                              </span>
+                              {display.source === "poi" ? (
+                                <span className="shrink-0 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                                  지도 상호
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="mt-0.5 truncate text-[11px] text-ink-faint">
+                              {display.source === "poi" ? "인허가 상호 없음 · " : null}
+                              {display.source === "permit" && display.poiName && display.poiName !== display.name
+                                ? `지도: ${display.poiName} · `
+                                : null}
+                              {address}
+                            </div>
+                          </>
+                        );
+                      })()}
                     </td>
                     <td className="px-3 py-3 text-ink-dim">
                       {candidate.sigunguName}

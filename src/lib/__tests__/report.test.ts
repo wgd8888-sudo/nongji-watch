@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildCsv, CSV_COLUMNS, escapeCsvCell } from "../report/csv";
+import { buildCsv, candidateToRow, CSV_COLUMNS, escapeCsvCell } from "../report/csv";
 import { buildMarkdownReport } from "../report/markdown";
+import { NO_BUILDING_NAME } from "../constants";
 import type { Candidate } from "../types";
 
 function candidate(overrides: Partial<Candidate> = {}): Candidate {
@@ -94,6 +95,31 @@ describe("CSV 내보내기", () => {
   it("BOM을 끌 수 있다", () => {
     expect(buildCsv([], { bom: false })).toBe(CSV_COLUMNS.join(","));
   });
+
+  it("상호가 없는 건은 대표상호 칸에 지도 POI 상호를 넣는다", () => {
+    const row = candidateToRow(
+      candidate({
+        buildingName: NO_BUILDING_NAME,
+        poi: {
+          status: "verified",
+          matchedCount: 1,
+          respondedCount: 1,
+          primaryName: "천씨씨커피 진천덕산점",
+          primaryCategory: "카페",
+          providers: [],
+          checkedAt: "2026-11-29T00:00:00.000Z",
+        },
+      }),
+      0,
+    );
+    expect(row).toHaveLength(CSV_COLUMNS.length);
+    const permitIndex = CSV_COLUMNS.indexOf("상호");
+    const displayIndex = CSV_COLUMNS.indexOf("대표상호");
+    expect(displayIndex).toBe(permitIndex + 1);
+    expect(row[permitIndex]).toBe(NO_BUILDING_NAME);
+    expect(row[displayIndex]).toBe("천씨씨커피 진천덕산점");
+    expect(row[CSV_COLUMNS.indexOf("지도장소명")]).toBe("천씨씨커피 진천덕산점");
+  });
 });
 
 describe("Markdown 리포트", () => {
@@ -121,5 +147,44 @@ describe("Markdown 리포트", () => {
   it("파이프 문자를 이스케이프한다", () => {
     const md = buildMarkdownReport([candidate({ buildingName: "A|B 카페" })]);
     expect(md).toContain("A\\|B 카페");
+  });
+
+  it("상호가 없는 건은 지도 POI 상호를 대표 상호로 보여준다", () => {
+    const md = buildMarkdownReport([
+      candidate({
+        buildingName: NO_BUILDING_NAME,
+        poi: {
+          status: "verified",
+          matchedCount: 1,
+          respondedCount: 1,
+          primaryName: "천씨씨커피 진천덕산점",
+          primaryCategory: "카페",
+          providers: [],
+          checkedAt: "2026-11-29T00:00:00.000Z",
+        },
+      }),
+    ]);
+    expect(md).toContain("### 1. 천씨씨커피 진천덕산점 — 78점");
+    expect(md).toContain("| 1 | 우선 확인 | 78 | 진천군 | 412-3 | 천씨씨커피 진천덕산점 |");
+    expect(md).toContain("지도 POI 확인 · 인허가 상호 없음");
+  });
+
+  it("인허가 상호와 지도 상호가 다르면 둘 다 적는다", () => {
+    const md = buildMarkdownReport([
+      candidate({
+        buildingName: "온달카페",
+        poi: {
+          status: "verified",
+          matchedCount: 1,
+          respondedCount: 1,
+          primaryName: "성석 카페 온달",
+          primaryCategory: "카페",
+          providers: [],
+          checkedAt: "2026-11-29T00:00:00.000Z",
+        },
+      }),
+    ]);
+    expect(md).toContain("### 1. 온달카페 — 78점");
+    expect(md).toContain("상호: 온달카페 (인허가) / 지도 장소명: 성석 카페 온달");
   });
 });

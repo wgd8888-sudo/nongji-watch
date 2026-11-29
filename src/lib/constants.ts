@@ -11,6 +11,9 @@ export const MAX_MONTHS = 60;
 export const DEFAULT_MIN_PLAT_AREA_M2 = Math.round(30 * M2_PER_PYEONG); // 99
 export const DEFAULT_MAX_PLAT_AREA_M2 = Math.round(200 * M2_PER_PYEONG); // 661
 
+/** 인허가 데이터에 상호가 없을 때 표시하는 자리표시자 */
+export const NO_BUILDING_NAME = "(상호 없음)";
+
 export const DEFAULT_RADIUS_M = 30;
 export const MIN_RADIUS_M = 25;
 export const MAX_RADIUS_M = 30;

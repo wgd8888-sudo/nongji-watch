@@ -7,6 +7,7 @@ import type {
   StageLog,
 } from "../types";
 import { normalizeOptions } from "../config/options";
+import { NO_BUILDING_NAME } from "../constants";
 import { resolveDateRange, isWithinRange, formatISODate } from "../date-range";
 import { createAdapters, type AdapterBundle, type AdapterEnv } from "../adapters";
 import type { CollectContext } from "../adapters/types";
@@ -107,7 +108,7 @@ function buildCandidate(params: {
     legalDongName: record.legalDongName,
     jibun: record.jibun,
     address: record.address,
-    buildingName: record.buildingName || "(상호 없음)",
+    buildingName: record.buildingName || NO_BUILDING_NAME,
     mainUseName: record.mainUseName,
     detailUseName: record.detailUseName,
     permitType: record.permitType,

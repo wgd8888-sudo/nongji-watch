@@ -6,6 +6,7 @@ import { CandidateDrawer } from "./CandidateDrawer";
 import { EmptyState, GradeBadge, Spinner, StatusBadge } from "./ui";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
+import { NAME_FILTER_LABEL, matchesNameFilter, resolveDisplayName, type NameFilter } from "@/lib/display-name";
 
 interface CandidatesResponse {
   candidates: Candidate[];
@@ -20,6 +21,7 @@ export function ReportsView() {
   const [selected, setSelected] = useState<Candidate | null>(null);
   const [grade, setGrade] = useState<string>("all");
   const [region, setRegion] = useState<string>("all");
+  const [name, setName] = useState<NameFilter>("all");
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
   const [dataMode, setDataMode] = useState<"live" | "mock" | "mixed" | null>(null);
   const [downloading, setDownloading] = useState<Format | null>(null);
@@ -54,18 +56,20 @@ export function ReportsView() {
       candidates.filter((candidate) => {
         if (grade !== "all" && candidate.score.grade !== grade) return false;
         if (region !== "all" && candidate.sigunguCode !== region) return false;
+        if (!matchesNameFilter(candidate, name)) return false;
         return true;
       }),
-    [candidates, grade, region],
+    [candidates, grade, region, name],
   );
 
   const queryString = useMemo(() => {
     const params = new URLSearchParams();
     if (grade !== "all") params.set("grade", grade);
     if (region !== "all") params.set("region", region);
+    if (name !== "all") params.set("name", name);
     if (dataMode) params.set("dataMode", dataMode);
     return params.toString();
-  }, [grade, region, dataMode]);
+  }, [grade, region, name, dataMode]);
 
   const buildMarkdown = useCallback(async (): Promise<string> => {
     const response = await fetch(`/api/export?format=md${queryString ? `&${queryString}` : ""}`, {
@@ -141,6 +145,15 @@ export function ReportsView() {
               </option>
             ))}
           </select>
+          <select
+            value={name}
+            onChange={(event) => setName(event.target.value as NameFilter)}
+            className="rounded-lg border border-line bg-panel px-3 py-1.5 text-[12px] text-ink-dim outline-none"
+          >
+            <option value="all">전체 상호</option>
+            <option value="with">상호 있음만</option>
+            <option value="without">상호 없음만</option>
+          </select>
           <button
             type="button"
             onClick={() => void download("csv")}
@@ -197,6 +210,7 @@ export function ReportsView() {
             <div className="text-[11px] text-ink-faint">
               {grade === "all" ? "전체 등급" : GRADE_LABEL[grade as "high" | "medium" | "low"]} ·{" "}
               {region === "all" ? "전체 지역" : regions.find(([code]) => code === region)?.[1] ?? region}
+              {name === "all" ? "" : ` · ${NAME_FILTER_LABEL[name]}`}
             </div>
           </div>
         </div>
@@ -221,7 +235,7 @@ export function ReportsView() {
                   <th className="px-3 py-2.5 text-left font-medium">시군구</th>
                   <th className="px-2 py-2.5 text-left font-medium">법정동</th>
                   <th className="px-2 py-2.5 text-left font-medium">지번</th>
-                  <th className="px-3 py-2.5 text-left font-medium">상호</th>
+                  <th className="px-3 py-2.5 text-left font-medium">상호 (지도 우선)</th>
                   <th className="px-2 py-2.5 text-left font-medium">용도</th>
                   <th className="px-2 py-2.5 text-right font-medium">대지(㎡)</th>
                   <th className="px-2 py-2.5 text-right font-medium">대지(평)</th>
@@ -246,9 +260,36 @@ export function ReportsView() {
                     <td className="px-3 py-2.5 text-ink-dim">{candidate.sigunguName}</td>
                     <td className="px-2 py-2.5 text-ink-dim">{candidate.legalDongName}</td>
                     <td className="mono px-2 py-2.5 text-ink">{candidate.jibun}</td>
-                    <td className="max-w-[180px] px-3 py-2.5">
-                      <div className="truncate text-ink">{candidate.buildingName}</div>
-                      <div className="truncate text-[10.5px] text-ink-faint">{candidate.address}</div>
+                    <td className="max-w-[200px] px-3 py-2.5">
+                      {(() => {
+                        const display = resolveDisplayName(candidate);
+                        return (
+                          <>
+                            <div
+                              className={`truncate ${
+                                display.source === "poi"
+                                  ? "font-semibold text-emerald-200"
+                                  : display.source === "none"
+                                    ? "text-ink-faint"
+                                    : "text-ink"
+                              }`}
+                              title={display.source === "poi" ? "지도 POI에서 확인된 상호" : undefined}
+                            >
+                              {display.name}
+                              {display.source === "poi" ? (
+                                <span className="ml-1 text-[9.5px] font-medium text-emerald-300/80">지도</span>
+                              ) : null}
+                            </div>
+                            <div className="truncate text-[10.5px] text-ink-faint">
+                              {display.source === "poi" ? "인허가 상호 없음 · " : ""}
+                              {display.source === "permit" && display.poiName && display.poiName !== display.name
+                                ? `지도: ${display.poiName} · `
+                                : ""}
+                              {candidate.address}
+                            </div>
+                          </>
+                        );
+                      })()}
                     </td>
                     <td className="px-2 py-2.5 text-ink-dim">
                       {candidate.detailUseName ?? candidate.mainUseName.replace("제1종", "1종").replace("제2종", "2종")}
@@ -274,6 +315,7 @@ export function ReportsView() {
 
         <div className="border-t border-line-soft px-5 py-4 text-[10.5px] leading-relaxed text-ink-faint">
           본 리포트는 공개 데이터(건축인허가·건축물대장·연속지적도·지도 POI) 교차 분석 결과로 위반 여부를 확정하지 않습니다.
+          상호는 인허가 상호를 우선 쓰되, 인허가 상호가 없으면 지도 POI에서 확인된 상호를 대신 표시합니다(지도 상호 표시).
           지도 검증이 &lsquo;{DATA_STATUS_LABEL.manual_needed}&rsquo;인 후보는 지도 미등록 사업장일 수 있어 현장 확인이 필요합니다.
           신고 전 관할 시군구청 농지 담당 부서에서 지목·이용 현황을 확인하세요.
         </div>

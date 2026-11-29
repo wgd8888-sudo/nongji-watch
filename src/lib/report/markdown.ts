@@ -1,6 +1,7 @@
 import type { Candidate, PipelineOptions } from "../types";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "../constants";
 import { formatDateTime } from "../format";
+import { resolveDisplayName } from "../display-name";
 
 export interface MarkdownMeta {
   generatedAt?: string;
@@ -56,7 +57,7 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
     lines.push(
       `| ${index + 1} | ${GRADE_LABEL[candidate.score.grade]} | ${candidate.score.score} | ${cell(
         candidate.sigunguName,
-      )} | ${cell(candidate.jibun)} | ${cell(candidate.buildingName)} | ${candidate.platAreaM2} | ${
+      )} | ${cell(candidate.jibun)} | ${cell(resolveDisplayName(candidate).name)} | ${candidate.platAreaM2} | ${
         candidate.farmlandStats.total
       }필지 (전 ${candidate.farmlandStats.jeon}/답 ${candidate.farmlandStats.dap}/과 ${candidate.farmlandStats.gwa}) | ${
         DATA_STATUS_LABEL[candidate.poi.status]
@@ -68,8 +69,14 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
   lines.push("## 후보 상세");
   lines.push("");
   candidates.forEach((candidate, index) => {
-    lines.push(`### ${index + 1}. ${candidate.buildingName} — ${candidate.score.score}점 (${GRADE_LABEL[candidate.score.grade]})`);
+    const display = resolveDisplayName(candidate);
+    lines.push(`### ${index + 1}. ${display.name} — ${candidate.score.score}점 (${GRADE_LABEL[candidate.score.grade]})`);
     lines.push("");
+    if (display.source === "poi") {
+      lines.push(`- 상호: ${display.name} (지도 POI 확인 · 인허가 상호 없음)`);
+    } else if (display.poiName && display.poiName !== display.name) {
+      lines.push(`- 상호: ${display.name} (인허가) / 지도 장소명: ${display.poiName}`);
+    }
     lines.push(`- 주소: ${candidate.address || `${candidate.sigunguName} ${candidate.legalDongName} ${candidate.jibun}`}`);
     lines.push(`- PNU: ${candidate.pnu ?? "확인 필요"}`);
     lines.push(`- 용도: ${candidate.mainUseName}${candidate.detailUseName ? ` / ${candidate.detailUseName}` : ""}`);

@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { Candidate } from "@/lib/types";
 import { GradeBadge, Progress, SectionLabel, StatusBadge } from "./ui";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
+import { resolveDisplayName } from "@/lib/display-name";
 import { formatDateTime, formatNumber } from "@/lib/format";
 
 export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate | null; onClose: () => void }) {
@@ -24,6 +25,7 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
   if (!candidate) return null;
 
   const density = candidate.platAreaM2 > 0 ? candidate.totalFloorAreaM2 / candidate.platAreaM2 : 0;
+  const display = resolveDisplayName(candidate);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -41,7 +43,14 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                 <GradeBadge grade={candidate.score.grade} />
                 <span className="mono text-[11px] text-ink-faint">{candidate.pnu ?? "PNU 미확인"}</span>
               </div>
-              <h2 className="mt-2 text-lg font-semibold text-ink">{candidate.buildingName}</h2>
+              <h2 className="mt-2 text-lg font-semibold text-ink">{display.name}</h2>
+              {display.source === "poi" ? (
+                <p className="mt-0.5 text-[11px] text-emerald-300">
+                  지도 POI에서 확인된 상호 · 인허가 상호 없음
+                </p>
+              ) : display.source === "permit" && display.poiName && display.poiName !== display.name ? (
+                <p className="mt-0.5 text-[11px] text-ink-faint">지도 장소명: {display.poiName}</p>
+              ) : null}
               <p className="mt-0.5 text-[12px] text-ink-dim">{candidate.address}</p>
             </div>
             <div className="flex items-center gap-3">

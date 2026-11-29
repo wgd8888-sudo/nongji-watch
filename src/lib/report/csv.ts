@@ -1,5 +1,6 @@
 import type { Candidate } from "../types";
 import { GRADE_LABEL, DATA_STATUS_LABEL } from "../constants";
+import { resolveDisplayName } from "../display-name";
 
 export const CSV_COLUMNS = [
   "순번",
@@ -10,6 +11,7 @@ export const CSV_COLUMNS = [
   "지번",
   "주소",
   "상호",
+  "대표상호",
   "주용도",
   "세부용도",
   "인허가구분",
@@ -50,6 +52,7 @@ export function candidateToRow(candidate: Candidate, index: number): string[] {
     candidate.jibun,
     candidate.address,
     candidate.buildingName,
+    resolveDisplayName(candidate).name,
     candidate.mainUseName,
     candidate.detailUseName ?? "",
     candidate.permitType,
