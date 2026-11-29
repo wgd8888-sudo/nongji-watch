@@ -19,6 +19,8 @@ import { findRegion } from "../config/regions";
 import type { BuildingRecord, PoiSummary } from "../types";
 
 const MAX_CANDIDATES_PER_RUN = 150;
+/** 실행당 건축물대장 상세 조회 상한 (호출 한도 보호) */
+const MAX_REGISTER_CHECKS = 60;
 
 export interface RunDeps {
   adapters?: AdapterBundle;
@@ -250,7 +252,28 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     if (!deduped.has(key)) deduped.set(key, { ...record, pnu });
   }
 
-  const { passed, rejected } = filterSmallFacilities([...deduped.values()], {
+  const dedupedList = [...deduped.values()];
+
+  // 건축물대장 교차 확인(면적·용도 보강) — 인허가 신고값과 대장값이 다를 수 있다.
+  const registerLimit = adapters.buildings.live ? MAX_REGISTER_CHECKS : 0;
+  let registerChecked = 0;
+  let registerFailed = 0;
+  for (const record of dedupedList.slice(0, registerLimit)) {
+    try {
+      const detail = await adapters.buildings.fetchRegisterDetail(record, context);
+      registerChecked += 1;
+      if (detail.status === "api_error") registerFailed += 1;
+      if (detail.platAreaM2) record.platAreaM2 = detail.platAreaM2;
+      if (detail.totalFloorAreaM2) record.totalFloorAreaM2 = detail.totalFloorAreaM2;
+      if (detail.buildingAreaM2) record.buildingAreaM2 = detail.buildingAreaM2;
+      if (detail.mainUseName) record.mainUseName = detail.mainUseName;
+      if (detail.detailUseName) record.detailUseName = detail.detailUseName;
+    } catch {
+      registerFailed += 1;
+    }
+  }
+
+  const { passed, rejected } = filterSmallFacilities(dedupedList, {
     minPlatAreaM2: options.minPlatAreaM2,
     maxPlatAreaM2: options.maxPlatAreaM2,
   });
@@ -272,30 +295,18 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
       `기준: 근린생활시설(1·2종) + 대지 ${options.minPlatAreaM2}~${options.maxPlatAreaM2}㎡ (${m2ToPyeong(
         options.minPlatAreaM2,
       )}~${m2ToPyeong(options.maxPlatAreaM2)}평)`,
+      registerLimit > 0
+        ? `건축물대장 교차 확인 ${registerChecked}건${registerFailed > 0 ? ` (실패 ${registerFailed}건)` : ""}`
+        : "건축물대장: 인허가 데이터만 사용",
       ...[...rejectSummary.entries()].slice(0, 4).map(([reason, count]) => `제외 ${count}건 — ${reason}`),
     ],
   );
 
-  // 건축물대장 보강 (연면적·주용도가 비어 있는 건만)
   const targets = passed.slice(0, MAX_CANDIDATES_PER_RUN);
   if (passed.length > MAX_CANDIDATES_PER_RUN) {
     warnings.push(
       `이번 실행에서는 상위 ${MAX_CANDIDATES_PER_RUN}건만 상세 검증했습니다 (대상 ${passed.length}건).`,
     );
-  }
-
-  for (const record of targets) {
-    if (record.totalFloorAreaM2 > 0 && record.platAreaM2 > 0) continue;
-    try {
-      const detail = await adapters.buildings.fetchRegisterDetail(record, context);
-      if (detail.platAreaM2) record.platAreaM2 = detail.platAreaM2;
-      if (detail.totalFloorAreaM2) record.totalFloorAreaM2 = detail.totalFloorAreaM2;
-      if (detail.buildingAreaM2) record.buildingAreaM2 = detail.buildingAreaM2;
-      if (detail.mainUseName) record.mainUseName = detail.mainUseName;
-      if (detail.detailUseName) record.detailUseName = detail.detailUseName;
-    } catch {
-      // 상세 보강 실패는 치명적이지 않다
-    }
   }
 
   // ── 3. 공간 매칭 ──────────────────────────────────────────
