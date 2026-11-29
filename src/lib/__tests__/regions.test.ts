@@ -12,33 +12,49 @@ describe("시군구·법정동 코드", () => {
     expect(findRegion("43770")?.name).toBe("음성군");
   });
 
-  it("진천군 읍·면 코드가 실제 법정동코드와 일치한다", () => {
-    expect(LEGAL_DONGS["43750"]).toEqual([
-      { code: "25000", name: "진천읍" },
-      { code: "25300", name: "덕산읍" },
-      { code: "32000", name: "초평면" },
-      { code: "33000", name: "문백면" },
-      { code: "34000", name: "백곡면" },
-      { code: "35000", name: "이월면" },
-      { code: "37000", name: "광혜원면" },
+  it("진천군 읍·면·리 코드가 실제 법정동코드와 일치한다", () => {
+    const dongs = LEGAL_DONGS["43750"];
+    const find = (code: string) => dongs.find((d) => d.code === code);
+
+    expect(find("25000")).toEqual({ code: "25000", name: "진천읍" });
+    expect(find("25300")).toMatchObject({ code: "25300", name: "덕산읍" });
+    expect(find("25021")).toMatchObject({ code: "25021", name: "교성리", parent: "진천읍" });
+    expect(find("25321")).toMatchObject({ code: "25321", name: "옥동리", parent: "덕산읍" });
+
+    // 진천군은 읍·면 7곳과 리 83곳을 모두 순회 대상으로 둔다.
+    expect(dongs.filter((d) => !d.parent).map((d) => d.name)).toEqual([
+      "진천읍",
+      "덕산읍",
+      "초평면",
+      "문백면",
+      "백곡면",
+      "이월면",
+      "광혜원면",
     ]);
+    expect(dongs.filter((d) => d.parent).length).toBe(83);
+    expect(dongs.length).toBe(90);
   });
 
-  it("음성군 읍·면 코드가 실제 법정동코드와 일치한다", () => {
-    expect(LEGAL_DONGS["43770"]).toEqual([
-      { code: "25000", name: "음성읍" },
-      { code: "25300", name: "금왕읍" },
-      { code: "31000", name: "소이면" },
-      { code: "32000", name: "원남면" },
-      { code: "33000", name: "맹동면" },
-      { code: "34000", name: "대소면" },
-      { code: "35000", name: "삼성면" },
-      { code: "36000", name: "생극면" },
-      { code: "37000", name: "감곡면" },
+  it("음성군 읍·면·리 코드가 실제 법정동코드와 일치한다", () => {
+    const dongs = LEGAL_DONGS["43770"];
+    expect(dongs.filter((d) => !d.parent).map((d) => d.name)).toEqual([
+      "음성읍",
+      "금왕읍",
+      "대소읍",
+      "소이면",
+      "원남면",
+      "맹동면",
+      "삼성면",
+      "생극면",
+      "감곡면",
     ]);
+    expect(dongs.find((d) => d.code === "25300")).toMatchObject({ name: "금왕읍" });
+    // 대소면이 2026년 대소읍으로 승격되어 새 코드(25600)를 쓴다.
+    expect(dongs.find((d) => d.code === "25600")).toMatchObject({ name: "대소읍" });
+    expect(dongs.length).toBe(124);
   });
 
-  it("bjdongCd는 5자리이고 시군구 안에서 중복되지 않는다", () => {
+  it("법정동코드는 5자리이고 시군구 안에서 중복되지 않는다", () => {
     for (const dongs of Object.values(LEGAL_DONGS)) {
       const codes = dongs.map((d) => d.code);
       expect(new Set(codes).size).toBe(codes.length);

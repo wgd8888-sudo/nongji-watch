@@ -17,7 +17,7 @@ const BASE_URL = "https://apis.data.go.kr/1613000/ArchPmsHubService/getApBasisOu
 const REGISTER_URL = "https://apis.data.go.kr/1613000/BldRgstHubService/getBrTitleInfo";
 
 /** 한 번 실행에서 동시에 열 수 있는 공공데이터 호출 수 (서버리스 시간 예산 보호) */
-const DEFAULT_CONCURRENCY = 6;
+const DEFAULT_CONCURRENCY = 8;
 
 function pick(record: Record<string, string>, names: string[]): string | null {
   for (const name of names) {
@@ -218,10 +218,13 @@ export class DataGoKrBuildingSource implements BuildingSource {
   }
 
   async fetchPermits(context: CollectContext): Promise<BuildingCollectResult> {
-    const maxPages = this.options.maxPages ?? 3;
+    // 읍·면 지역은 인허가 건이 리 단위 법정동코드로 적재되어 있어, 진천군 90곳·음성군 124곳의
+    // 읍·면·리 코드를 각각 조회한다. 한 곳당 1페이지(100건)가 기본이고,
+    // 한 페이지를 꽉 채운 경우에만(데이터가 더 있을 수 있음) 두 번째 페이지를 이어 붙인다.
+    const maxPages = this.options.maxPages ?? 2;
     const numOfRows = this.options.numOfRows ?? 100;
     const concurrency = this.options.concurrency ?? DEFAULT_CONCURRENCY;
-    const deadline = Date.now() + (this.options.timeBudgetMs ?? 18000);
+    const deadline = Date.now() + (this.options.timeBudgetMs ?? 24000);
 
     const messages: string[] = [];
     const details: string[] = [];
@@ -241,7 +244,9 @@ export class DataGoKrBuildingSource implements BuildingSource {
         return this.fetchDong(region.sigunguCd, dong.code, dong.name, context, maxPages, numOfRows);
       });
 
-      const perDong: string[] = [];
+      const perDong: number[] = [];
+      const perParent = new Map<string, number>();
+      let regionCollected = 0;
       let zeroSample: string | null = null;
       for (const result of results) {
         if (!result) {
@@ -253,17 +258,30 @@ export class DataGoKrBuildingSource implements BuildingSource {
           failures += 1;
           messages.push(result.error);
         }
-        if (result.records.length > 0) perDong.push(`${result.dongName} ${result.records.length}`);
-        if (!zeroSample && result.sample && result.records.length === 0) {
+        const count = result.records.length;
+        regionCollected += count;
+        if (count > 0) {
+          perDong.push(count);
+          const parent = dongs.find((d) => d.code === result.dong)?.parent;
+          if (parent) perParent.set(parent, (perParent.get(parent) ?? 0) + count);
+        }
+        if (!zeroSample && result.sample && count === 0) {
           zeroSample = `${result.dongName}(${result.dong}) ${result.sample}`;
         }
         collected.push(...result.records);
       }
 
+      const parentSummary = [...perParent.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8)
+        .map(([name, count]) => `${name} ${count}`)
+        .join(", ");
+
       details.push(
-        `${region.name} ${dongs.length}개 읍·면·동 조회${estimated ? " (코드 추정)" : ""} — ${
-          perDong.length > 0 ? perDong.join(", ") : "수집 0건"
-        }`,
+        `${region.name} 읍·면·리 ${dongs.length}곳 조회${estimated ? " (코드 추정)" : ""} — ${
+          regionCollected > 0            ? `${dongs.filter((d) => !d.parent).length}개 읍·면 / 리 ${perDong.length}곳에서 수집`
+            : "수집 0건"
+        }${parentSummary ? ` (${parentSummary})` : ""}`,
       );
       if (perDong.length === 0 && zeroSample) {
         details.push(`원천 응답 예: ${zeroSample.slice(0, 300)}`);
