@@ -100,7 +100,7 @@ describe("시군구 24시간 캐시 (파이프라인)", () => {
       now,
       candidateCount: 3,
       // 목업 어댑터 실행의 소스 지문 (실제 소스와 같아야 캐시로 건너뛴다)
-      sourceKey: "none:v1",
+      sourceKey: "none:v2",
     });
 
     const summary = await runPipeline(
@@ -128,7 +128,7 @@ describe("시군구 24시간 캐시 (파이프라인)", () => {
       runId: "seed",
       now,
       candidateCount: 3,
-      sourceKey: "none:v1",
+      sourceKey: "none:v2",
     });
 
     // farmmap 소스로 간주되는 어댑터 번들

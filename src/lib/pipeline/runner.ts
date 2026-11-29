@@ -34,6 +34,12 @@ const IO_CONCURRENCY = 6;
 /** 인접 필지 조회 동시 실행 수 — 응답이 1콜 ≈ 1초라 4개로 제한한다 */
 const PARCEL_CONCURRENCY = 4;
 /**
+ * 인접 농지 수집 방식의 버전 — 시군구 24시간 캐시(sourceKey)에 함께 저장된다.
+ * 수집 결과의 의미가 바뀌는 변경(예: 거리 기준·POI 검증 순서) 때 올리면 캐시가 자동으로 무효화된다.
+ * v1: 팜맵 최초 연동 · v2: POI 검증을 필지 조회보다 먼저 실행(필지 조회가 시간을 다 쓰던 문제 수정)
+ */
+const LAND_SOURCE_VERSION = "v2";
+/**
  * 함수 전체 시간 예산. Vercel Hobby는 함수 실행이 최대 60초이므로,
  * 예산을 넘기면 남은 상세 검증을 건너뛰고 수집·저장된 결과로 정상 응답한다(504 방지).
  */
@@ -254,7 +260,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
   // ── 0. 시군구 24시간 캐시 확인 ────────────────────────────
   const cacheStarted = Date.now();
   const allRegions = options.regionCodes.map((code) => ensureRegion(code));
-  const landSourceKey = adapters.status.parcels.kind ? `${adapters.status.parcels.kind}:v1` : "none:v1";
+  const landSourceKey = `${adapters.status.parcels.kind ?? "none"}:${LAND_SOURCE_VERSION}`;
   const outcome = await decideRegions({
     sync,
     regions: allRegions.map((region) => ({ sigunguCd: region.sigunguCd, name: region.name })),
@@ -468,19 +474,14 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     );
   }
 
-  // ── 3. 공간 매칭 (좌표 확보 → 필지 조회) ──────────────────
+  // ── 3. 공간 매칭 (좌표 확보 → 지도 POI → 인접 필지) ────────
   const spatialStarted = Date.now();
-  const spatialResults: {
-    record: BuildingRecord;
-    farmlands: FarmlandParcel[];
-    landStatus: DataStatus;
-  }[] = [];
   let spatialErrors = 0;
   let spatialVerified = 0;
   let spatialPending = 0;
   let geocoded = 0;
 
-  // 3-1. 좌표 확보 — 지도 POI 검증도 좌표를 쓰므로 먼저 병렬로 받아 둔다.
+  // 3-1. 좌표 확보 — 지도 POI 검증과 필지 조회가 모두 좌표를 쓴다.
   if (adapters.parcels.live) {
     const geocodeTargets = targets.filter(
       (record) => (record.lat === null || record.lng === null) && Boolean(record.address),
@@ -500,41 +501,82 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     });
   }
 
-  // 3-2. 인접 필지 조회 — 외부 API가 1콜당 ~1초라 남은 시간 예산만큼만 동시 4개로 처리하고,
-  //      못다한 후보는 "수집 대기"로 남겨 /api/enrich(인접 농지 채우기)가 이어서 채운다.
-  const parcelDeadlineMs = 12000;
-  // 팜맵·브이월드 모두 호출당 ~1초 — 동시 4개로 묶어 초당 호출 수를 낮게 유지한다(429 방지).
-  await mapWithConcurrency(targets, PARCEL_CONCURRENCY, async (record) => {
-    const pnu = ensurePnu(record);
-    if (remainingMs() < parcelDeadlineMs) {
-      spatialPending += 1;
-      spatialResults.push({ record, farmlands: [], landStatus: adapters.parcels.live ? "pending" : "unconfigured" });
-      return;
+  // 3-2. 지도 POI 검증 — 가볍고 빠르므로(후보당 ~0.3초) 인접 필지 조회보다 먼저 끝낸다.
+  //      필지 조회(팜맵)는 1콜 ≈ 1초라 남은 시간을 다 쓰므로, 먼저 하면 POI 검증이 통째로 밀린다.
+  const poiStarted = Date.now();
+  let poiErrors = 0;
+  let poiSkipped = 0;
+
+  const poiByIndex = await mapWithConcurrency(targets, IO_CONCURRENCY, async (record): Promise<PoiSummary> => {
+    if (remainingMs() < 8000) {
+      poiSkipped += 1;
+      return { ...emptyPoiStats(), status: "manual_needed" };
     }
     try {
-      const result = await adapters.parcels.findNearby({
-        pnu,
+      const poi = await adapters.poi.verify({
+        pnu: ensurePnu(record),
+        buildingName: record.buildingName,
         address: record.address,
         jibun: record.jibun,
-        legalDongCode: record.legalDongCode,
         legalDongName: record.legalDongName,
         lat: record.lat,
         lng: record.lng,
-        radiusM: options.radiusM,
       });
-      if (result.status === "api_error") spatialErrors += 1;
-      if (result.status === "verified") spatialVerified += 1;
-
-      const adjacent = selectAdjacentFarmlands(result.parcels, pnu, options.radiusM).filter(
-        (parcel) => parcel.pnu !== pnu,
-      );
-
-      spatialResults.push({ record, farmlands: adjacent, landStatus: result.status });
+      if (poi.status === "api_error") poiErrors += 1;
+      return poi;
     } catch {
-      spatialErrors += 1;
-      spatialResults.push({ record, farmlands: [], landStatus: "api_error" });
+      poiErrors += 1;
+      return emptyPoiStats();
     }
   });
+  counts.poiVerified = poiByIndex.filter((poi) => poi.status === "verified").length;
+
+  // 3-3. 인접 필지 조회 — 팜맵·브이월드 모두 호출당 ~1초라 남은 시간 예산만큼만 동시 4개로 처리하고,
+  //      못다한 후보는 "수집 대기(pending)"로 남겨 /api/enrich(인접 농지 채우기)가 이어서 채운다.
+  //      스코어링·저장에 쓸 시간(약 6초)은 남긴다.
+  const parcelDeadlineMs = 6000;
+  const parcelByIndex = await mapWithConcurrency(
+    targets,
+    PARCEL_CONCURRENCY,
+    async (record): Promise<{ farmlands: FarmlandParcel[]; landStatus: DataStatus }> => {
+      if (remainingMs() < parcelDeadlineMs) {
+        spatialPending += 1;
+        return { farmlands: [], landStatus: adapters.parcels.live ? "pending" : "unconfigured" };
+      }
+      const pnu = ensurePnu(record);
+      try {
+        const result = await adapters.parcels.findNearby({
+          pnu,
+          address: record.address,
+          jibun: record.jibun,
+          legalDongCode: record.legalDongCode,
+          legalDongName: record.legalDongName,
+          lat: record.lat,
+          lng: record.lng,
+          radiusM: options.radiusM,
+        });
+        if (result.status === "api_error") spatialErrors += 1;
+        if (result.status === "verified") spatialVerified += 1;
+        const adjacent = selectAdjacentFarmlands(result.parcels, pnu, options.radiusM).filter(
+          (parcel) => parcel.pnu !== pnu,
+        );
+        return { farmlands: adjacent, landStatus: result.status };
+      } catch {
+        spatialErrors += 1;
+        return { farmlands: [], landStatus: "api_error" };
+      }
+    },
+  );
+
+  const spatialResults: {
+    record: BuildingRecord;
+    farmlands: FarmlandParcel[];
+    landStatus: DataStatus;
+  }[] = targets.map((record, index) => ({
+    record,
+    farmlands: parcelByIndex[index].farmlands,
+    landStatus: parcelByIndex[index].landStatus,
+  }));
 
   counts.withFarmland = spatialResults.filter((r) => r.farmlands.length > 0).length;
   const landStatus: DataStatus = !adapters.parcels.live
@@ -545,7 +587,12 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
         ? "pending"
         : "verified";
 
-  const landSourceLabel = adapters.status.parcels.kind === "farmmap" ? "팜맵 판독" : adapters.status.parcels.kind === "vworld" ? "연속지적도" : null;
+  const landSourceLabel =
+    adapters.status.parcels.kind === "farmmap"
+      ? "팜맵 판독"
+      : adapters.status.parcels.kind === "vworld"
+        ? "연속지적도"
+        : null;
 
   addStage(
     "spatial",
@@ -580,45 +627,11 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     ],
   );
 
-  // ── 4. POI 검증 ──────────────────────────────────────────
-  const poiStarted = Date.now();
-  let poiErrors = 0;
-  let poiSkipped = 0;
-
-  const poiResults = await mapWithConcurrency(
-    spatialResults,
-    IO_CONCURRENCY,
-    async (item): Promise<{ record: BuildingRecord; farmlands: FarmlandParcel[]; landStatus: DataStatus; poi: PoiSummary }> => {
-      // 가장 오래 걸리는 단계이므로 남은 시간이 없으면 수동 확인으로 남긴다(응답 유실 방지).
-      if (remainingMs() < 5000) {
-        poiSkipped += 1;
-        return { ...item, poi: { ...emptyPoiStats(), status: "manual_needed" } };
-      }
-      try {
-        const poi = await adapters.poi.verify({
-          pnu: ensurePnu(item.record),
-          buildingName: item.record.buildingName,
-          address: item.record.address,
-          jibun: item.record.jibun,
-          legalDongName: item.record.legalDongName,
-          lat: item.record.lat,
-          lng: item.record.lng,
-        });
-        if (poi.status === "api_error") poiErrors += 1;
-        return { ...item, poi };
-      } catch {
-        poiErrors += 1;
-        return { ...item, poi: emptyPoiStats() };
-      }
-    },
-  );
-
-  counts.poiVerified = poiResults.filter((r) => r.poi.status === "verified").length;
   addStage(
     "poi",
     poiErrors > 0 ? "partial" : "ok",
-    `지도 실영업 검증 — ${counts.poiVerified}건 확인, ${poiResults.filter((r) => r.poi.status === "manual_needed").length}건 수동 확인, ${poiErrors}건 오류`,
-    poiResults.length,
+    `지도 실영업 검증 — ${counts.poiVerified}건 확인, ${poiByIndex.filter((poi) => poi.status === "manual_needed").length}건 수동 확인, ${poiErrors}건 오류`,
+    poiByIndex.length,
     poiStarted,
     [
       `검증 소스: ${
@@ -632,13 +645,13 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
   // ── 5. 스코어링 ──────────────────────────────────────────
   const scoreStarted = Date.now();
   const nowISO = nowFn().toISOString();
-  const candidates = poiResults.map((item) =>
+  const candidates = spatialResults.map((item, index) =>
     buildCandidate({
       record: item.record,
       farmlands: item.farmlands,
       landStatus: item.landStatus,
       landSource: adapters.status.parcels.kind ?? undefined,
-      poi: item.poi,
+      poi: poiByIndex[index] ?? emptyPoiStats(),
       runId,
       nowISO,
     }),
@@ -759,7 +772,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
   }
 
   const finishedAtDate = nowFn();
-  const dataStatuses: DataStatus[] = [...permits.map((p) => p.sourceStatus), ...poiResults.map((r) => r.poi.status)];
+  const dataStatuses: DataStatus[] = [...permits.map((p) => p.sourceStatus), ...poiByIndex.map((poi) => poi.status)];
 
   return {
     ...baseSummary(),
