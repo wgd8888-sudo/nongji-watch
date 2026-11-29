@@ -32,16 +32,25 @@ export function isRetryableStatus(status: number, extra: number[] = []): boolean
   return DEFAULT_RETRY_STATUSES.includes(status) || extra.includes(status);
 }
 
-/** 호출 간 최소 간격을 보장하는 간단한 직렬 리미터 */
+/**
+ * 호출 간 최소 간격을 보장하는 리미터.
+ * 동시에 여러 호출이 몰려도 순서대로 슬롯을 예약해 간격이 깨지지 않게 한다.
+ * (기존 구현은 대기자들이 같은 시각에 깨어나 한꺼번에 나가 초당 제한 429를 유발했다)
+ */
 export class RateLimiter {
   private nextAllowedAt = 0;
+  private chain: Promise<void> = Promise.resolve();
+
   constructor(private readonly minIntervalMs: number) {}
 
   async wait(): Promise<void> {
-    const now = Date.now();
-    const waitMs = this.nextAllowedAt - now;
-    if (waitMs > 0) await sleep(waitMs);
-    this.nextAllowedAt = Date.now() + this.minIntervalMs;
+    const slot = this.chain.then(async () => {
+      const waitMs = this.nextAllowedAt - Date.now();
+      if (waitMs > 0) await sleep(waitMs);
+      this.nextAllowedAt = Date.now() + this.minIntervalMs;
+    });
+    this.chain = slot.catch(() => undefined);
+    await slot;
   }
 }
 
