@@ -121,6 +121,8 @@ interface DongFetchResult {
   error: string | null;
   totalCount: number;
   complete: boolean;
+  /** 결과가 0건일 때 원천 응답 앞부분 (연동 진단용) */
+  sample: string | null;
 }
 
 /**
@@ -160,6 +162,7 @@ export class DataGoKrBuildingSource implements BuildingSource {
     let totalCount = 0;
     let error: string | null = null;
     let complete = false;
+    let sample: string | null = null;
 
     for (let page = 1; page <= maxPages; page += 1) {
       const params = new URLSearchParams({
@@ -189,6 +192,10 @@ export class DataGoKrBuildingSource implements BuildingSource {
         const items = parseXmlItems(text);
         totalCount = Number(parseXmlValue(text, "totalCount") ?? "0") || totalCount;
 
+        if (items.length === 0 && page === 1) {
+          sample = text.replace(/\s+/g, " ").slice(0, 400);
+        }
+
         for (const item of items) {
           const mapped = mapPermitRecord(item);
           if (mapped) records.push(mapped);
@@ -205,7 +212,7 @@ export class DataGoKrBuildingSource implements BuildingSource {
       }
     }
 
-    return { dong: bjdongCd, dongName, records, calls, error, totalCount, complete };
+    return { dong: bjdongCd, dongName, records, calls, error, totalCount, complete, sample };
   }
 
   async fetchPermits(context: CollectContext): Promise<BuildingCollectResult> {
@@ -233,6 +240,7 @@ export class DataGoKrBuildingSource implements BuildingSource {
       });
 
       const perDong: string[] = [];
+      let zeroSample: string | null = null;
       for (const result of results) {
         if (!result) {
           skippedDongs += 1;
@@ -244,6 +252,9 @@ export class DataGoKrBuildingSource implements BuildingSource {
           messages.push(result.error);
         }
         if (result.records.length > 0) perDong.push(`${result.dongName} ${result.records.length}`);
+        if (!zeroSample && result.sample && result.records.length === 0) {
+          zeroSample = `${result.dongName}(${result.dong}) ${result.sample}`;
+        }
         collected.push(...result.records);
       }
 
@@ -252,6 +263,9 @@ export class DataGoKrBuildingSource implements BuildingSource {
           perDong.length > 0 ? perDong.join(", ") : "수집 0건"
         }`,
       );
+      if (perDong.length === 0 && zeroSample) {
+        details.push(`원천 응답 예: ${zeroSample.slice(0, 300)}`);
+      }
     }
 
     // 같은 관리번호(또는 PNU)는 한 번만 남긴다 — 페이지 경계 중복 방지
