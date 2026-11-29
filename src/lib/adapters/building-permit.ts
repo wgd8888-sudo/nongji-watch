@@ -1,6 +1,6 @@
 import type { BuildingRecord, DataStatus } from "../types";
 import { compactDate } from "../date-range";
-import { fetchText } from "../http";
+import { fetchText, RateLimiter } from "../http";
 import { parseDataGoKrItems } from "../publicdata";
 import { parseKoreanAddress, normalizeJibun } from "../address";
 import { buildPnu, normalizePnu, parseJibun } from "../pnu";
@@ -17,7 +17,12 @@ const BASE_URL = "https://apis.data.go.kr/1613000/ArchPmsHubService/getApBasisOu
 const REGISTER_URL = "https://apis.data.go.kr/1613000/BldRgstHubService/getBrTitleInfo";
 
 /** 한 번 실행에서 동시에 열 수 있는 공공데이터 호출 수 (서버리스 시간 예산 보호) */
-const DEFAULT_CONCURRENCY = 8;
+const DEFAULT_CONCURRENCY = 6;
+/**
+ * 공공데이터포털은 초당 요청 제한을 둔다(초과 시 HTTP 429 LIMITED_NUMBER_OF_SERVICE_REQUESTS_PER_SECOND).
+ * 개발계정에서 동시 8개로 물리치면 429가 나므로 호출 간격을 70ms(초당 약 14건)로 벌린다.
+ */
+const REQUEST_INTERVAL_MS = 70;
 
 function pick(record: Record<string, string>, names: string[]): string | null {
   for (const name of names) {
@@ -45,6 +50,19 @@ function toPermitType(value: string | null): BuildingRecord["permitType"] {
   if (value.includes("신고")) return "신고";
   if (value.includes("허가")) return "허가";
   return "기타";
+}
+
+/**
+ * 건축HUB의 bldNm에는 상호 대신 "덕산을 산수리 66-1 제2종근린생활시설" 같은
+ * 주소·용도 문자열이 들어오는 경우가 많다. 지도 검색어로 쓸 수 없는 값은 비운다.
+ */
+function cleanBuildingName(raw: string | null): string {
+  const name = String(raw ?? "").replace(/\s+/g, " ").trim();
+  if (!name) return "";
+  if (/근린생활시설|근생/.test(name)) return "";
+  if (/(리|동|읍|면)\s*\d+(-\d+)?/.test(name)) return "";
+  if (/번지$/.test(name)) return "";
+  return name;
 }
 
 /** 제한된 동시성으로 비동기 작업을 순회한다. */
@@ -98,7 +116,7 @@ export function mapPermitRecord(raw: Record<string, string>): BuildingRecord | n
     legalDongName: parsed.legalDongName ?? "",
     jibun,
     address: platPlc,
-    buildingName: pick(raw, ["bldNm", "dongNm"]) ?? "",
+    buildingName: cleanBuildingName(pick(raw, ["bldNm", "dongNm"])),
     mainUseName,
     detailUseName,
     permitType: toPermitType(pick(raw, ["pmsGbCdNm", "pmsGbNm", "pmsGbCd"])),
@@ -137,6 +155,7 @@ interface DongFetchResult {
 export class DataGoKrBuildingSource implements BuildingSource {
   readonly name = "건축HUB 건축인허가정보";
   readonly live = true;
+  private readonly limiter = new RateLimiter(REQUEST_INTERVAL_MS);
 
   constructor(
     private readonly apiKey: string,
@@ -177,10 +196,11 @@ export class DataGoKrBuildingSource implements BuildingSource {
       });
 
       try {
+        await this.limiter.wait();
         const text = await fetchText(
           `${BASE_URL}?${params.toString()}`,
           { headers: { Accept: "application/json" } },
-          { timeoutMs: 9000, retries: 1, baseDelayMs: 200 },
+          { timeoutMs: 9000, retries: 2, baseDelayMs: 350 },
         );
         calls += 1;
 
@@ -339,10 +359,11 @@ export class DataGoKrBuildingSource implements BuildingSource {
     });
 
     try {
+      await this.limiter.wait();
       const text = await fetchText(
         `${REGISTER_URL}?${params.toString()}`,
         { headers: { Accept: "application/json" } },
-        { timeoutMs: 8000, retries: 1, baseDelayMs: 200 },
+        { timeoutMs: 8000, retries: 2, baseDelayMs: 350 },
       );
       const items = parseDataGoKrItems(text).items;
       if (items.length === 0) {

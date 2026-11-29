@@ -12,8 +12,8 @@ export function parseKoreanAddress(address: string): { legalDongName: string | n
 
   for (let i = tokens.length - 1; i >= 0; i -= 1) {
     const token = tokens[i];
-    if (/^산?\d+(-\d+)?$/.test(token)) {
-      jibun = token;
+    if (/^산?\d+(-\d+)?(번지)?$/.test(token)) {
+      jibun = token.replace(/번지$/, "");
       jibunIndex = i;
       break;
     }

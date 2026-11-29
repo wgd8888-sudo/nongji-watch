@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { REGIONS, findRegion } from "../config/regions";
 import { LEGAL_DONGS, legalDongCode, resolveLegalDongs } from "../config/bjdong";
 import { mapPermitRecord } from "../adapters/building-permit";
+import { parseKoreanAddress } from "../address";
 
 describe("시군구·법정동 코드", () => {
   it("진천군(43750)·음성군(43770)만 활성 대상으로 둔다", () => {
@@ -126,5 +127,13 @@ describe("건축인허가 응답 매핑", () => {
 
   it("지번을 알 수 없으면 null", () => {
     expect(mapPermitRecord({ ...base, bun: "", ji: "", platPlc: "", jibun: "" })).toBeNull();
+  });
+});
+
+describe("주소 파싱", () => {
+  it("번지로 끝나는 지번도 법정동명과 함께 인식한다", () => {
+    const parsed = parseKoreanAddress("충청북도 진천군 덕산읍 용몽리 379번지");
+    expect(parsed.legalDongName).toBe("용몽리");
+    expect(parsed.jibun).toBe("379");
   });
 });

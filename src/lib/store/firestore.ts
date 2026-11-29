@@ -76,12 +76,16 @@ export class FirestoreStore implements CandidateStore {
   readonly name = "Firebase Firestore";
 
   private readonly baseUrl: string;
+  private readonly projectId: string;
+  private readonly collection: string;
 
   constructor(
     projectId: string,
     private readonly apiKey: string,
     collection = process.env.FIREBASE_COLLECTION ?? "nongji_candidates",
   ) {
+    this.projectId = projectId;
+    this.collection = collection;
     this.baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
       projectId,
     )}/databases/(default)/documents/${encodeURIComponent(collection)}`;
@@ -92,6 +96,10 @@ export class FirestoreStore implements CandidateStore {
     return `${this.baseUrl}${suffix}?key=${encodeURIComponent(this.apiKey)}`;
   }
 
+  private documentName(id: string): string {
+    return `projects/${this.projectId}/databases/(default)/documents/${this.collection}/${id}`;
+  }
+
   private toCandidate(doc: FirestoreDocument): Candidate | null {
     if (!doc.fields) return null;
     const data = decodeFields(doc.fields) as unknown as Candidate;
@@ -99,24 +107,52 @@ export class FirestoreStore implements CandidateStore {
     return data;
   }
 
+  /**
+   * UPSERT: 기존 후보는 한 번에 목록으로 읽어 병합하고, 쓰기는 Firestore batch commit으로 묶는다.
+   * (건당 GET+PATCH 직렬 호출은 50건에 20초 이상 걸려 서버리스 시간 예산을 잠식했다)
+   */
   async upsert(candidates: Candidate[]): Promise<UpsertResult> {
+    if (candidates.length === 0) return { inserted: 0, updated: 0, total: 0 };
+
+    let existingById = new Map<string, Candidate>();
+    try {
+      const existing = await this.list();
+      existingById = new Map(existing.map((candidate) => [candidate.id, candidate]));
+    } catch {
+      // 목록 조회 실패 시 신규로 취급한다 (중복 방지는 다음 실행에서 회복된다)
+    }
+
     let inserted = 0;
     let updated = 0;
-
-    for (const candidate of candidates) {
-      const existing = await this.get(candidate.id);
-      const merged = existing ? mergeCandidate(existing, candidate) : { ...candidate, seenCount: candidate.seenCount || 1 };
-      await requestWithRetry(
-        this.url(candidate.id),
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fields: encodeFields(merged as unknown as Record<string, unknown>) }),
-        },
-        { timeoutMs: 10000, retries: 2 },
-      );
+    const writes = candidates.map((candidate) => {
+      const existing = existingById.get(candidate.id);
+      const merged = existing
+        ? mergeCandidate(existing, candidate)
+        : { ...candidate, seenCount: candidate.seenCount || 1 };
       if (existing) updated += 1;
       else inserted += 1;
+      return {
+        update: {
+          name: this.documentName(candidate.id),
+          fields: encodeFields(merged as unknown as Record<string, unknown>),
+        },
+      };
+    });
+
+    const chunkSize = 400;
+    for (let i = 0; i < writes.length; i += chunkSize) {
+      const chunk = writes.slice(i, i + chunkSize);
+      await requestWithRetry(
+        `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+          this.projectId,
+        )}/databases/(default)/documents:commit?key=${encodeURIComponent(this.apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ writes: chunk }),
+        },
+        { timeoutMs: 15000, retries: 2 },
+      );
     }
 
     return { inserted, updated, total: inserted + updated };
