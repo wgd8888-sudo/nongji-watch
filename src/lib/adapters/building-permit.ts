@@ -1,7 +1,7 @@
 import type { BuildingRecord, DataStatus } from "../types";
 import { compactDate } from "../date-range";
 import { fetchText } from "../http";
-import { parseXmlItems, parseXmlValue } from "../xml";
+import { parseDataGoKrItems } from "../publicdata";
 import { parseKoreanAddress, normalizeJibun } from "../address";
 import { buildPnu, normalizePnu, parseJibun } from "../pnu";
 import { legalDongCode as makeLegalDongCode, resolveLegalDongs } from "../config/bjdong";
@@ -173,24 +173,26 @@ export class DataGoKrBuildingSource implements BuildingSource {
         endDate: compactDate(context.range.to),
         numOfRows: String(numOfRows),
         pageNo: String(page),
+        _type: "json",
       });
 
       try {
         const text = await fetchText(
           `${BASE_URL}?${params.toString()}`,
-          { headers: { Accept: "application/xml" } },
+          { headers: { Accept: "application/json" } },
           { timeoutMs: 9000, retries: 1, baseDelayMs: 200 },
         );
         calls += 1;
 
-        const resultCode = parseXmlValue(text, "resultCode");
+        const parsed = parseDataGoKrItems(text);
+        const resultCode = parsed.resultCode;
         if (resultCode && resultCode !== "00" && resultCode !== "000") {
-          error = `${dongName}: resultCode ${resultCode} ${parseXmlValue(text, "resultMsg") ?? ""}`.trim();
+          error = `${dongName}: resultCode ${resultCode} ${parsed.resultMsg ?? ""}`.trim();
           break;
         }
 
-        const items = parseXmlItems(text);
-        totalCount = Number(parseXmlValue(text, "totalCount") ?? "0") || totalCount;
+        const items = parsed.items;
+        totalCount = parsed.totalCount || totalCount;
 
         if (items.length === 0 && page === 1) {
           sample = text.replace(/\s+/g, " ").slice(0, 400);
@@ -315,15 +317,16 @@ export class DataGoKrBuildingSource implements BuildingSource {
       ji: String(parsed.bubeon).padStart(4, "0"),
       numOfRows: "10",
       pageNo: "1",
+      _type: "json",
     });
 
     try {
       const text = await fetchText(
         `${REGISTER_URL}?${params.toString()}`,
-        { headers: { Accept: "application/xml" } },
+        { headers: { Accept: "application/json" } },
         { timeoutMs: 8000, retries: 1, baseDelayMs: 200 },
       );
-      const items = parseXmlItems(text);
+      const items = parseDataGoKrItems(text).items;
       if (items.length === 0) {
         return { platAreaM2: null, totalFloorAreaM2: null, buildingAreaM2: null, mainUseName: null, detailUseName: null, status: "manual_needed", message: "건축물대장 조회 결과 없음" };
       }

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { parseXmlItems, parseXmlValue } from "@/lib/xml";
+import { parseDataGoKrItems } from "@/lib/publicdata";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -22,6 +22,7 @@ export async function GET(request: Request) {
     bjdongCd: q("bjd", "25000"),
     numOfRows: q("rows", "10"),
     pageNo: q("page", "1"),
+    _type: "json",
   });
   for (const name of ["platGbCd", "bun", "ji", "startDate", "endDate"]) {
     const value = url.searchParams.get(name);
@@ -31,19 +32,19 @@ export async function GET(request: Request) {
   try {
     const response = await fetch(
       `https://apis.data.go.kr/1613000/ArchPmsHubService/getApBasisOulnInfo?${params.toString()}`,
-      { headers: { Accept: "application/xml" }, signal: AbortSignal.timeout(12000), cache: "no-store" },
+      { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(12000), cache: "no-store" },
     );
     const text = await response.text();
-    const items = parseXmlItems(text);
+    const parsed = parseDataGoKrItems(text);
     return NextResponse.json({
       ok: true,
       status: response.status,
-      resultCode: parseXmlValue(text, "resultCode"),
-      resultMsg: parseXmlValue(text, "resultMsg"),
-      totalCount: parseXmlValue(text, "totalCount"),
-      itemCount: items.length,
-      firstItem: items[0] ?? null,
-      items: items.slice(0, 40).map((item) => ({
+      format: parsed.format,
+      resultCode: parsed.resultCode,
+      resultMsg: parsed.resultMsg,
+      totalCount: parsed.totalCount,
+      itemCount: parsed.items.length,
+      items: parsed.items.slice(0, 40).map((item) => ({
         bjdongCd: item.bjdongCd,
         platGbCd: item.platGbCd,
         platPlc: item.platPlc,
@@ -55,8 +56,9 @@ export async function GET(request: Request) {
         useAprDay: item.useAprDay,
         crtnDay: item.crtnDay,
         platArea: item.platArea,
+        pmsGbCdNm: item.pmsGbCdNm,
       })),
-      sample: text.replace(/\s+/g, " ").slice(0, 700),
+      sample: text.replace(/\s+/g, " ").slice(0, 500),
     });
   } catch (error) {
     return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "호출 실패" });
