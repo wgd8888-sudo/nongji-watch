@@ -63,8 +63,10 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
       `| ${index + 1} | ${GRADE_LABEL[candidate.score.grade]} | ${candidate.score.score} | ${cell(
         candidate.sigunguName,
       )} | ${cell(candidate.jibun)} | ${cell(resolveDisplayName(candidate).name)} | ${candidate.platAreaM2} | ${
-        candidate.farmlandStats.total
-      }필지 (전 ${candidate.farmlandStats.jeon}/답 ${candidate.farmlandStats.dap}/과 ${candidate.farmlandStats.gwa}) | ${
+        candidate.landStatus && candidate.landStatus !== "verified"
+          ? `${DATA_STATUS_LABEL[candidate.landStatus]}(0점)`
+          : `${candidate.farmlandStats.total}필지 (전 ${candidate.farmlandStats.jeon}/답 ${candidate.farmlandStats.dap}/과 ${candidate.farmlandStats.gwa})`
+      } | ${
         DATA_STATUS_LABEL[candidate.poi.status]
       } |`,
     );

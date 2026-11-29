@@ -413,8 +413,10 @@ GOOGLE_MAPS_API_KEY=
 FIREBASE_PROJECT_ID=
 FIREBASE_API_KEY=`}</pre>
             <p className="mt-2 text-[10.5px] text-ink-faint">
-              Firestore 보안 규칙(개발용): <code className="mono">nongji_candidates</code> 문서에 대해 읽기·쓰기를 허용해야
-              REST 저장이 동작합니다. 공개 데이터만 저장하고, 운영 시에는 인증을 추가하세요.
+              Firestore 보안 규칙(개발용): <code className="mono">nongji_candidates</code>(후보)와{" "}
+              <code className="mono">nongji_region_sync</code>(시군구 캐시) 문서에 대해 읽기·쓰기를 허용해야 합니다. 캐시
+              컬렉션 권한이 없으면 후보 컬렉션으로 자동 대체 저장합니다. 공개 데이터만 저장하고, 운영 시에는 인증을
+              추가하세요.
             </p>
           </section>
         </div>
