@@ -134,6 +134,7 @@ export class NaverPoiProvider implements PoiProviderAdapter {
           distanceM: distance,
           legalDongName: query.legalDongName,
           jibun: query.jibun,
+          queryHasName: Boolean(query.buildingName?.trim()),
         });
         if (decision.matched && (!best || decision.similarity > best.similarity)) {
           best = { item, distance, similarity: decision.similarity, reason: decision.reason };

@@ -49,8 +49,11 @@ export function addressMatches(
   if (!candidateAddress || !jibun) return false;
   const compact = candidateAddress.replace(/\s+/g, "");
   const jibunCompact = jibun.replace(/\s+/g, "");
+  // 지번은 숫자 경계까지 확인한다 (예: 379가 1379·3791에 걸리지 않게)
+  const escaped = jibunCompact.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!new RegExp(`(^|[^0-9])${escaped}(?![0-9-])`).test(compact)) return false;
   const dong = (legalDongName ?? "").replace(/[0-9]/g, "");
-  if (dong && compact.includes(dong) && compact.includes(jibunCompact)) return true;
+  if (dong) return compact.includes(dong);
   return compact.endsWith(jibunCompact);
 }
 
@@ -70,12 +73,18 @@ export function decidePoiMatch(params: {
   legalDongName: string | null;
   jibun: string | null;
   maxDistanceM?: number;
+  /** 건축물 상호가 있는지 (없으면 지번 주소 일치만으로 검증) */
+  queryHasName?: boolean;
 }): PoiMatchDecision {
   const similarity = nameSimilarity(params.queryName, params.placeName);
   const addressMatch = addressMatches(params.placeAddress, params.legalDongName, params.jibun);
   const maxDistance = params.maxDistanceM ?? 200;
   const near = params.distanceM === null ? true : params.distanceM <= maxDistance;
+  const hasName = params.queryHasName ?? Boolean(params.queryName?.trim());
 
+  if (addressMatch && !hasName) {
+    return { matched: true, similarity, addressMatch, reason: "지번 주소 일치 (상호 미기재)" };
+  }
   if (addressMatch && similarity >= 0.3) {
     return { matched: true, similarity, addressMatch, reason: "지번 주소 일치" };
   }
