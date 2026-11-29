@@ -22,7 +22,7 @@ const DEFAULT_CONCURRENCY = 6;
  * 공공데이터포털은 초당 요청 제한을 둔다(초과 시 HTTP 429 LIMITED_NUMBER_OF_SERVICE_REQUESTS_PER_SECOND).
  * 개발계정에서 동시 8개로 물리치면 429가 나므로 호출 간격을 70ms(초당 약 14건)로 벌린다.
  */
-const REQUEST_INTERVAL_MS = 70;
+const REQUEST_INTERVAL_MS = 130;
 
 function pick(record: Record<string, string>, names: string[]): string | null {
   for (const name of names) {
@@ -249,6 +249,7 @@ export class DataGoKrBuildingSource implements BuildingSource {
     const messages: string[] = [];
     const details: string[] = [];
     const collected: BuildingRecord[] = [];
+    const retryQueue: { sigunguCd: string; code: string; name: string }[] = [];
     let calls = 0;
     let failures = 0;
     let skippedDongs = 0;
@@ -277,6 +278,7 @@ export class DataGoKrBuildingSource implements BuildingSource {
         if (result.error) {
           failures += 1;
           messages.push(result.error);
+          retryQueue.push({ sigunguCd: region.sigunguCd, code: result.dong, name: result.dongName });
         }
         const count = result.records.length;
         regionCollected += count;
@@ -306,6 +308,28 @@ export class DataGoKrBuildingSource implements BuildingSource {
       if (perDong.length === 0 && zeroSample) {
         details.push(`원천 응답 예: ${zeroSample.slice(0, 300)}`);
       }
+    }
+
+    // 초당 요청 제한(429)으로 빠진 읍·면·리가 있으면 시간 예산 안에서 한 번 더 시도한다.
+    let retried = 0;
+    if (retryQueue.length > 0 && deadline - Date.now() > 4000) {
+      const retriedResults = await mapWithConcurrency(retryQueue, 2, async (target) => {
+        if (Date.now() > deadline) return null;
+        retried += 1;
+        return this.fetchDong(target.sigunguCd, target.code, target.name, context, maxPages, numOfRows);
+      });
+      retryQueue.length = 0;
+      for (const result of retriedResults) {
+        if (!result) continue;
+        calls += result.calls;
+        if (result.error) {
+          messages.push(result.error);
+          continue;
+        }
+        failures = Math.max(0, failures - 1);
+        collected.push(...result.records);
+      }
+      details.push(`초당 요청 제한으로 빠진 ${retried}곳을 한 번 더 조회`);
     }
 
     // 같은 관리번호(또는 PNU)는 한 번만 남긴다 — 페이지 경계 중복 방지

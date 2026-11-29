@@ -37,12 +37,15 @@ export class KakaoPoiProvider implements PoiProviderAdapter {
     const params = new URLSearchParams({
       query: buildSearchQuery(query),
       size: "5",
-      sort: "distance",
     });
     if (query.lat !== null && query.lng !== null) {
       params.set("x", String(query.lng));
       params.set("y", String(query.lat));
       params.set("radius", "500");
+      // 거리순 정렬은 좌표가 있을 때만 쓸 수 있다 (없으면 카카오가 결과를 주지 않는다)
+      params.set("sort", "distance");
+    } else {
+      params.set("sort", "accuracy");
     }
 
     try {
