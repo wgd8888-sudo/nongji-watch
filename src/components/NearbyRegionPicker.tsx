@@ -194,7 +194,7 @@ export function NearbyRegionPicker({
         </div>
       ) : null}
 
-      {chips.length === 0 && fallbackChips.length > 0 ? (
+      {chips.length === 0 && error !== null && fallbackChips.length > 0 ? (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <span className="text-[10.5px] text-ink-faint">기본 지역</span>
           {fallbackChips.map((region) => (
