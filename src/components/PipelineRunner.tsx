@@ -175,7 +175,9 @@ export function PipelineRunner() {
         total += data.processed ?? 0;
         setEnrichNote(
           `${round}차 · 이번 ${data.processed ?? 0}건 · 누적 ${total}건 · 남음 ${data.remaining ?? 0}건` +
-            ` (인접 농지 ${data.withFarmland ?? 0}건 · 필지 ${data.parcels ?? 0}개)`,
+            ` (인접 농지 ${data.withFarmland ?? 0}건 · 필지 ${data.parcels ?? 0}개${
+              (data.failures ?? 0) > 0 ? ` · 실패 ${data.failures}건 — 잠시 후 다시 시도` : ""
+            })`,
         );
         await loadSyncStatus();
         if (!data.remaining || data.remaining <= 0) break;

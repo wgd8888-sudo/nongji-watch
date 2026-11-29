@@ -534,6 +534,21 @@ export class FarmmapParcelSource implements ParcelSource {
     return null;
   }
 
+  /** 반경 조회 — 통신 실패(타임아웃)는 예외 대신 null 로 돌려 호출자가 반경을 바꿔 재시도하게 한다. */
+  private async callArea(center: { x: number; y: number }, radius: number): Promise<FarmmapPayload | null> {
+    try {
+      return await this.call("/getAreaBasedFarmmapInfo", {
+        positionX: center.x.toFixed(3),
+        positionY: center.y.toFixed(3),
+        radius: String(radius),
+        numOfRows: "100",
+        pageNo: "1",
+      });
+    } catch {
+      return null;
+    }
+  }
+
   async findNearby(query: NearbyQuery): Promise<ParcelSearchResult> {
     let lat = query.lat;
     let lng = query.lng;
@@ -563,14 +578,18 @@ export class FarmmapParcelSource implements ParcelSource {
     const center = wgs84ToEpsg5179(lat, lng);
 
     try {
-      const areaPayload = await this.call("/getAreaBasedFarmmapInfo", {
-        positionX: center.x.toFixed(3),
-        positionY: center.y.toFixed(3),
-        radius: String(searchRadius),
-        numOfRows: "100",
-        pageNo: "1",
-      });
+      // 넓힌 반경(경계에 붙은 이웃 포함)으로 먼저 조회하고, 응답이 늦거나 실패하면 원래 반경으로 한 번 더 시도한다.
+      // (일부 밀집 지역은 넓은 반경에서 응답이 20~30초 걸리거나 NODATA 를 돌려준다)
+      let areaPayload = await this.callArea(center, searchRadius);
+      if ((areaPayload === null || areaPayload.error || areaPayload.items.length === 0) && searchRadius !== radius) {
+        const retry = await this.callArea(center, radius);
+        if (retry && !retry.error && retry.items.length > 0) areaPayload = retry;
+        else if (areaPayload === null) areaPayload = retry;
+      }
 
+      if (areaPayload === null) {
+        return { parcels: [], status: "api_error", message: `팜맵 반경 조회 실패(응답 없음) — ${radius}m` };
+      }
       if (areaPayload.error) {
         return { parcels: [], status: "api_error", message: areaPayload.error };
       }

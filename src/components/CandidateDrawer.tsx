@@ -271,7 +271,7 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                 </table>
                 <p className="border-t border-line-soft px-3 py-2 text-[10.5px] text-ink-faint">
                   {candidate.landSource === "farmmap"
-                    ? "출처: 팜맵 판독 — 2020~2022년 항공영상 기준 경작 판독값이며 지적공부상 지목이 아닙니다. 거리는 건물 좌표에서 필지 경계까지입니다."
+                    ? "출처: 팜맵 판독 — 2020~2022년 항공영상 기준 경작 판독값이며 지적공부상 지목이 아닙니다. 거리는 건물 필지 경계에서 이웃 필지 경계까지입니다."
                     : "출처: 연속지적도 — 거리는 필지 중심까지입니다."}
                 </p>
               </div>
