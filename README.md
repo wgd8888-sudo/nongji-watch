@@ -1,0 +1,160 @@
+# 🌾 농지워치 (nongji-watch)
+
+농지법 위반 신고 포상 대상 후보를 **공개 데이터 교차 분석**으로 선별하는 Next.js 대시보드입니다.
+
+소규모 근린생활시설(제1·2종)이 협소한 대지 위에 들어서 있고, 그 필지에 **전·답·과** 농지가 인접해 있으며,
+지도에서 **실제 영업** 중인지까지 확인해 우선순위를 매깁니다. 결과는 표·CSV·Markdown으로 내려받아
+현장 확인과 신고서 정리에 바로 쓸 수 있습니다.
+
+> ⚠️ 이 시스템은 **위반 여부를 확정하지 않습니다.** 공개 데이터의 교차 분석 결과일 뿐이며, 신고 전에
+> 관할 시군구청 농지 담당 부서에서 지목·이용 현황을 확인해야 합니다. 목업 모드에서는 실존 정보가 아닌
+> 샘플 데이터가 표시됩니다.
+
+---
+
+## 주요 기능
+
+| 구분 | 내용 |
+| --- | --- |
+| 조회 기간 | 기준일로부터 **최근 18개월** 기본, 1~60개월 파라미터 조정 |
+| 대상 지역 | **충북 진천군(43720)·음성군(43730)** 기본, `src/lib/config/regions.ts`에 시군구 코드 추가로 확장 |
+| 소규모 필터 | 근린생활시설 1·2종 + 대지면적 **30~200평(99~661㎡)** 기본, 평 단위로 조정 |
+| 인접 농지 | VWorld 연속지적도 기준 반경 **25~30m**(기본 30m) 내 `전`·`답`·`과`, **상가 필지(동일 PNU) 제외** |
+| 지도 검증 | 네이버(NAVER API HUB / 기존 개발자센터)·카카오·구글 Places 교차 검증, 재시도·호출 간격·타임아웃 |
+| 상태 플래그 | `verified` / `mock` / `manual_needed` / `api_error` 를 후보·제공자 단위로 표시 |
+| 스코어링 | 지도 매칭 30 · 대지 대비 연면적 밀도 25 · 인접 필지 수 25 · `전` 포함 20 = 100점 |
+| 저장 | **Firebase Firestore(Spark)** 또는 로컬 JSON 폴백, PNU 기준 **UPSERT(중복 방지)** |
+| 리포트 | 표 UI · CSV(엑셀 호환 BOM) · Markdown 복사/다운로드 · 인쇄 |
+
+## 화면
+
+- `/` — 우선순위 후보 대시보드: 지역/등급/검색 필터, 기간·평수·반경 실행 조건, 상태 배지,
+  후보 클릭 시 **인접 농지 PNU 1:N**·**점수 산출 근거**·제공자별 검증 결과 드로어
+- `/reports` — 현장 확인·신고 정리용 표, CSV/Markdown 내보내기, Markdown 클립보드 복사, 인쇄
+- `/pipeline` — 단계별 실행 로그(수집→필터→공간 매칭→POI→스코어→저장), 환경변수 연동 상태, 설정 가이드
+
+## 빠른 시작
+
+```bash
+npm install
+npm run dev          # http://localhost:3000
+```
+
+API 키를 하나도 설정하지 않아도 **목업 모드**로 전체 파이프라인이 동작합니다.
+대시보드에서 `지금 실행하기`, 파이프라인 페이지에서 `파이프라인 실행`을 누르면 됩니다.
+
+```bash
+npm run typecheck    # tsc --noEmit
+npm test             # vitest (52 tests)
+npm run build        # 프로덕션 빌드
+npm start            # 프로덕션 서버
+```
+
+## 환경변수
+
+`.env.example`을 `.env.local`로 복사해 채웁니다. **키는 절대 코드/저장소에 커밋하지 마세요.**
+
+| 키 | 필수 | 용도 |
+| --- | --- | --- |
+| `DATA_GO_KR_API_KEY` | 수집 | 건축HUB 건축인허가정보·건축물대장 (data.go.kr 활용신청) |
+| `VWORLD_API_KEY` | 수집 | 연속지적도 필지 조회·지번 지오코딩 |
+| `VWORLD_DOMAIN` | 선택 | VWorld 콘솔 등록 도메인 (기본 `localhost`) |
+| `NAVER_API_HUB_CLIENT_ID` / `_SECRET` | 지도 | NAVER API HUB 지역 검색 (**2026-07-31 이후 신규 발급 경로**) |
+| `NAVER_CLIENT_ID` / `_SECRET` | 지도 | 기존 openapi.naver.com 지역 검색 (기존 키만 동작) |
+| `KAKAO_REST_API_KEY` | 지도 | 카카오 로컬 키워드 검색 |
+| `GOOGLE_MAPS_API_KEY` | 지도 | Google Places API (New) — 보조 검증, 호출 과금 |
+| `FIREBASE_PROJECT_ID` / `FIREBASE_API_KEY` | 저장 | Firestore REST 저장 (Spark 무료 플랜) |
+| `FIREBASE_COLLECTION` | 선택 | 기본 `nongji_candidates` |
+| `LOCAL_STORE_PATH` | 선택 | 로컬 저장 경로 기본 `.data/candidates.json` |
+
+키가 일부만 있으면 있는 소스만 실데이터로 쓰고, 나머지는 목업/수동 확인으로 표시하며 파이프라인은 멈추지 않습니다.
+
+### Firestore 보안 규칙 (개발용)
+
+REST + 웹 API 키 방식이므로 규칙에서 해당 컬렉션 접근을 허용해야 합니다. 공개 데이터만 저장하고,
+운영 환경에서는 Firebase Auth 토큰을 붙이거나 서버 전용 규칙으로 좁히세요.
+
+```
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /nongji_candidates/{docId} {
+      allow read, write: if true;   // 개발용 — 운영에서는 인증 규칙으로 교체
+    }
+  }
+}
+```
+
+## 데이터 흐름
+
+```
+건축HUB 건축인허가(허가·신고)  ──┐
+건축물대장(면적·용도 보강)      ──┤
+                                 ├─► 소규모 근생 필터 ─► PNU 확정
+                                 │
+VWorld 연속지적도 ── 반경 25~30m ─┴─► 인접 전·답·과 1:N (자기 필지 제외)
+                                            │
+네이버/카카오/구글 지도 POI ── 이름·주소·거리 매칭 ─► 검증 상태
+                                            │
+                                     스코어링(0~100) ─► UPSERT(Firestore/로컬)
+```
+
+### 스코어 가중치
+
+| 항목 | 배점 | 기준 |
+| --- | ---: | --- |
+| 지도 장소 매칭 | 30 | 1곳 12 · 2곳 22 · 3곳 이상 30 |
+| 대지 대비 연면적 | 25 | 2.5배↑ 25 · 1.5배↑ 21 · 1.0배↑ 16 · 0.6배↑ 10 · 그 외 4 |
+| 인접 전·답·과 필지 수 | 25 | 1→9 · 2→15 · 3→20 · 4↑ 25 |
+| `전` 포함 가중 | 20 | 전 20 · 답 12 · 과 6 |
+
+등급: **70점 이상 우선 확인 / 45점 이상 검토 필요 / 그 외 참고**
+
+## 구조
+
+```
+src/
+  app/
+    page.tsx                  대시보드
+    reports/page.tsx          리포트
+    pipeline/page.tsx         파이프라인 실행·로그
+    api/
+      pipeline/route.ts       POST 실행
+      candidates/route.ts     GET 목록 · DELETE 초기화
+      export/route.ts         CSV/Markdown 다운로드
+      config/route.ts         연동 상태·지역·기본값
+  components/                 Dashboard · ReportsView · PipelineRunner · CandidateDrawer · UI
+  lib/
+    adapters/                 수집·필지·POI 어댑터 (live/mock 분리)
+      building-permit.ts      건축HUB 인허가·건축물대장
+      land-vworld.ts          VWorld 연속지적도·지오코딩
+      poi/{naver,kakao,google}.ts
+    config/                   지역·옵션·환경변수 상태
+    mock/                     결정적 목업 데이터
+    pipeline/runner.ts        6단계 오케스트레이션
+    store/                    Firestore REST · 로컬 JSON · UPSERT 병합
+    report/                   CSV · Markdown
+    scoring.ts                순수 스코어 함수
+    filter.ts / pnu.ts / date-range.ts / geo.ts
+    __tests__/                vitest 52건
+```
+
+## 테스트 범위
+
+- 기간 계산(18개월·말일 보정·윤년·경계 포함)
+- PNU 생성/파싱/지번 보완
+- 소규모 근생 필터(99·661㎡ 경계, 탈락 사유)
+- 인접 농지 선택(자기 PNU 제외, 반경·지목 필터, 거리 정렬)
+- 스코어링 각 항목 구간·최대 100점·등급 경계
+- 로컬 저장소 UPSERT(중복 방지, 최초 수집 시각 보존, 누적 횟수, 영속화, 정렬)
+- CSV 이스케이프·BOM, Markdown 리포트
+- 파이프라인 통합(목업): 6단계 기록, 필터·기간·반경, 2회 실행 중복 없음
+- 네이버 POI: NAVER API HUB/기존 엔드포인트·헤더, 좌표계 처리
+
+## 데이터 출처
+
+- 건축HUB 건축인허가정보 / 건축물대장정보 — 공공데이터포털 (data.go.kr)
+- 연속지적도 — VWorld (vworld.kr)
+- 지역 검색 — NAVER API HUB (naverapihub.apigw.ntruss.com), 카카오 로컬, Google Places
+
+각 API의 이용약관·호출 한도를 준수해 사용하세요. 지도 API 결과의 저장·가공은 각 제공자 약관을 따릅니다.

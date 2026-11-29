@@ -1,0 +1,129 @@
+export interface EnvItem {
+  key: string;
+  label: string;
+  group: "수집" | "지도" | "저장";
+  configured: boolean;
+  required: boolean;
+  note: string;
+}
+
+/** 키 값 자체는 절대 노출하지 않고 설정 여부만 돌려준다. */
+export function getEnvStatus(): EnvItem[] {
+  const has = (key: string): boolean => Boolean(process.env[key]?.trim());
+
+  return [
+    {
+      key: "DATA_GO_KR_API_KEY",
+      label: "공공데이터포털 인증키",
+      group: "수집",
+      configured: has("DATA_GO_KR_API_KEY"),
+      required: true,
+      note: "건축HUB 건축인허가정보·건축물대장 조회 (data.go.kr 활용신청)",
+    },
+    {
+      key: "VWORLD_API_KEY",
+      label: "VWorld API 키",
+      group: "수집",
+      configured: has("VWORLD_API_KEY"),
+      required: true,
+      note: "연속지적도 필지 조회·지번 지오코딩 (vworld.kr 무료 키)",
+    },
+    {
+      key: "VWORLD_DOMAIN",
+      label: "VWorld 등록 도메인",
+      group: "수집",
+      configured: has("VWORLD_DOMAIN"),
+      required: false,
+      note: "VWorld 콘솔에 등록한 도메인 (미설정 시 localhost)",
+    },
+    {
+      key: "NAVER_API_HUB_CLIENT_ID",
+      label: "NAVER API HUB Client ID",
+      group: "지도",
+      configured: has("NAVER_API_HUB_CLIENT_ID"),
+      required: false,
+      note: "NAVER API HUB 지역 검색 — 2026-07-31 이후 신규 발급 경로 (권장)",
+    },
+    {
+      key: "NAVER_API_HUB_CLIENT_SECRET",
+      label: "NAVER API HUB Client Secret",
+      group: "지도",
+      configured: has("NAVER_API_HUB_CLIENT_SECRET"),
+      required: false,
+      note: "NAVER API HUB 지역 검색 시크릿",
+    },
+    {
+      key: "NAVER_CLIENT_ID",
+      label: "네이버 개발자센터 Client ID",
+      group: "지도",
+      configured: has("NAVER_CLIENT_ID"),
+      required: false,
+      note: "기존 openapi.naver.com 지역 검색 (신규 등록 중단, 기존 키만 동작)",
+    },
+    {
+      key: "NAVER_CLIENT_SECRET",
+      label: "네이버 개발자센터 Client Secret",
+      group: "지도",
+      configured: has("NAVER_CLIENT_SECRET"),
+      required: false,
+      note: "기존 지역 검색 API 시크릿",
+    },
+    {
+      key: "KAKAO_REST_API_KEY",
+      label: "카카오 REST API 키",
+      group: "지도",
+      configured: has("KAKAO_REST_API_KEY"),
+      required: false,
+      note: "카카오 로컬 키워드 검색 — 일 300,000회 무료",
+    },
+    {
+      key: "GOOGLE_MAPS_API_KEY",
+      label: "구글 Places API 키",
+      group: "지도",
+      configured: has("GOOGLE_MAPS_API_KEY"),
+      required: false,
+      note: "Places API (New) — 호출당 과금, 보조 검증용",
+    },
+    {
+      key: "FIREBASE_PROJECT_ID",
+      label: "Firebase 프로젝트 ID",
+      group: "저장",
+      configured: has("FIREBASE_PROJECT_ID"),
+      required: false,
+      note: "Firestore 저장 (Spark 무료 플랜). 미설정 시 로컬 JSON",
+    },
+    {
+      key: "FIREBASE_API_KEY",
+      label: "Firebase 웹 API 키",
+      group: "저장",
+      configured: has("FIREBASE_API_KEY"),
+      required: false,
+      note: "Firestore REST 접근용 (보안 규칙 필요)",
+    },
+    {
+      key: "FIREBASE_COLLECTION",
+      label: "Firestore 컬렉션",
+      group: "저장",
+      configured: has("FIREBASE_COLLECTION"),
+      required: false,
+      note: "기본값 nongji_candidates",
+    },
+  ];
+}
+
+export type DataMode = "live" | "mock" | "mixed";
+
+/** 수집·지도·저장 설정 조합으로 데이터 모드를 요약한다. */
+export function getDataMode(): DataMode {
+  const collect = Boolean(process.env.DATA_GO_KR_API_KEY?.trim() && process.env.VWORLD_API_KEY?.trim());
+  const poi = Boolean(
+    (process.env.NAVER_API_HUB_CLIENT_ID?.trim() && process.env.NAVER_API_HUB_CLIENT_SECRET?.trim()) ||
+      (process.env.NAVER_CLIENT_ID?.trim() && process.env.NAVER_CLIENT_SECRET?.trim()) ||
+      process.env.KAKAO_REST_API_KEY?.trim() ||
+      process.env.GOOGLE_MAPS_API_KEY?.trim(),
+  );
+
+  if (collect && poi) return "live";
+  if (!collect && !poi) return "mock";
+  return "mixed";
+}

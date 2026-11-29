@@ -1,0 +1,285 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Candidate } from "@/lib/types";
+import { CandidateDrawer } from "./CandidateDrawer";
+import { EmptyState, GradeBadge, Spinner, StatusBadge } from "./ui";
+import { formatDateTime, formatNumber } from "@/lib/format";
+import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
+
+interface CandidatesResponse {
+  candidates: Candidate[];
+  total: number;
+}
+
+type Format = "csv" | "md";
+
+export function ReportsView() {
+  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<Candidate | null>(null);
+  const [grade, setGrade] = useState<string>("all");
+  const [region, setRegion] = useState<string>("all");
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
+  const [dataMode, setDataMode] = useState<"live" | "mock" | "mixed" | null>(null);
+  const [downloading, setDownloading] = useState<Format | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await fetch("/api/candidates", { cache: "no-store" });
+      const data = (await response.json()) as CandidatesResponse;
+      setCandidates(data.candidates ?? []);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    fetch("/api/config")
+      .then((r) => r.json())
+      .then((data: { dataMode: "live" | "mock" | "mixed" }) => setDataMode(data.dataMode))
+      .catch(() => undefined);
+  }, [load]);
+
+  const regions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const candidate of candidates) map.set(candidate.sigunguCode, candidate.sigunguName);
+    return [...map.entries()];
+  }, [candidates]);
+
+  const filtered = useMemo(
+    () =>
+      candidates.filter((candidate) => {
+        if (grade !== "all" && candidate.score.grade !== grade) return false;
+        if (region !== "all" && candidate.sigunguCode !== region) return false;
+        return true;
+      }),
+    [candidates, grade, region],
+  );
+
+  const queryString = useMemo(() => {
+    const params = new URLSearchParams();
+    if (grade !== "all") params.set("grade", grade);
+    if (region !== "all") params.set("region", region);
+    if (dataMode) params.set("dataMode", dataMode);
+    return params.toString();
+  }, [grade, region, dataMode]);
+
+  const buildMarkdown = useCallback(async (): Promise<string> => {
+    const response = await fetch(`/api/export?format=md${queryString ? `&${queryString}` : ""}`, {
+      cache: "no-store",
+    });
+    return await response.text();
+  }, [queryString]);
+
+  const copyMarkdown = async () => {
+    try {
+      const markdown = await buildMarkdown();
+      await navigator.clipboard.writeText(markdown);
+      setCopyState("copied");
+      setTimeout(() => setCopyState("idle"), 2200);
+    } catch {
+      setCopyState("error");
+    }
+  };
+
+  const download = async (format: Format) => {
+    setDownloading(format);
+    try {
+      const response = await fetch(`/api/export?format=${format}${queryString ? `&${queryString}` : ""}`);
+      const blob = await response.blob();
+      const disposition = response.headers.get("Content-Disposition") ?? "";
+      const match = /filename\*=UTF-8''([^;]+)/.exec(disposition);
+      const filename = match ? decodeURIComponent(match[1]) : `nongji_candidates.${format}`;
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  const totalFarmland = filtered.reduce((sum, c) => sum + c.farmlandStats.total, 0);
+  const generatedAt = new Date().toISOString();
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 no-print">
+        <div>
+          <h1 className="text-[22px] font-semibold tracking-tight text-ink">현장 확인 · 신고 정리 리포트</h1>
+          <p className="mt-1 text-[13px] text-ink-dim">
+            표로 확인하고 CSV·Markdown으로 내려받아 현장 조사와 신고서 작성에 사용하세요.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={grade}
+            onChange={(event) => setGrade(event.target.value)}
+            className="rounded-lg border border-line bg-panel px-3 py-1.5 text-[12px] text-ink-dim outline-none"
+          >
+            <option value="all">전체 등급</option>
+            <option value="high">우선 확인</option>
+            <option value="medium">검토 필요</option>
+            <option value="low">참고</option>
+          </select>
+          <select
+            value={region}
+            onChange={(event) => setRegion(event.target.value)}
+            className="rounded-lg border border-line bg-panel px-3 py-1.5 text-[12px] text-ink-dim outline-none"
+          >
+            <option value="all">전체 지역</option>
+            {regions.map(([code, name]) => (
+              <option key={code} value={code}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => void download("csv")}
+            disabled={downloading !== null || filtered.length === 0}
+            className="inline-flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink disabled:opacity-50"
+          >
+            {downloading === "csv" ? <Spinner size={12} /> : "⤓"} CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => void download("md")}
+            disabled={downloading !== null || filtered.length === 0}
+            className="inline-flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink disabled:opacity-50"
+          >
+            {downloading === "md" ? <Spinner size={12} /> : "⤓"} Markdown
+          </button>
+          <button
+            type="button"
+            onClick={() => void copyMarkdown()}
+            disabled={filtered.length === 0}
+            className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink disabled:opacity-50"
+          >
+            {copyState === "copied" ? "복사됨 ✓" : copyState === "error" ? "복사 실패" : "Markdown 복사"}
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[12px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+          >
+            인쇄
+          </button>
+        </div>
+      </div>
+
+      {dataMode !== null && dataMode !== "live" ? (
+        <div className="panel flex items-start gap-3 border-amber-500/25 bg-amber-500/[0.04] px-4 py-3 no-print">
+          <span className="mt-0.5 text-amber-300">⚠</span>
+          <p className="text-[12px] leading-relaxed text-amber-200/80">
+            이 리포트에는 <b className="text-amber-200">목업 데이터</b>가 포함될 수 있습니다. 실제 신고 자료로 사용하기 전에
+            API 키를 설정해 실데이터로 다시 실행하세요.
+          </p>
+        </div>
+      ) : null}
+
+      <div className="panel print-plain overflow-hidden">
+        <div className="border-b border-line-soft px-5 py-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-ink">농지법 위반 포상 대상 후보 리포트</h2>
+              <p className="mt-1 text-[11.5px] text-ink-faint">
+                생성 {formatDateTime(generatedAt)} · 후보 {filtered.length}건 · 인접 필지 {totalFarmland}건
+              </p>
+            </div>
+            <div className="text-[11px] text-ink-faint">
+              {grade === "all" ? "전체 등급" : GRADE_LABEL[grade as "high" | "medium" | "low"]} ·{" "}
+              {region === "all" ? "전체 지역" : regions.find(([code]) => code === region)?.[1] ?? region}
+            </div>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center justify-center gap-3 py-20 text-sm text-ink-dim">
+            <Spinner /> 불러오는 중입니다
+          </div>
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            title="리포트로 만들 후보가 없습니다"
+            description="대시보드에서 파이프라인을 먼저 실행하면 수집된 후보가 이 표에 나타납니다."
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[1100px] border-collapse text-[12px]">
+              <thead>
+                <tr className="border-b border-line bg-white/[0.02] text-[10.5px] text-ink-faint">
+                  <th className="px-3 py-2.5 text-left font-medium">#</th>
+                  <th className="px-2 py-2.5 text-left font-medium">등급</th>
+                  <th className="px-2 py-2.5 text-right font-medium">점수</th>
+                  <th className="px-3 py-2.5 text-left font-medium">시군구</th>
+                  <th className="px-2 py-2.5 text-left font-medium">법정동</th>
+                  <th className="px-2 py-2.5 text-left font-medium">지번</th>
+                  <th className="px-3 py-2.5 text-left font-medium">상호</th>
+                  <th className="px-2 py-2.5 text-left font-medium">용도</th>
+                  <th className="px-2 py-2.5 text-right font-medium">대지(㎡)</th>
+                  <th className="px-2 py-2.5 text-right font-medium">대지(평)</th>
+                  <th className="px-2 py-2.5 text-right font-medium">연면적(㎡)</th>
+                  <th className="px-3 py-2.5 text-center font-medium">인접(전/답/과)</th>
+                  <th className="px-2 py-2.5 text-center font-medium">지도</th>
+                  <th className="px-2 py-2.5 text-left font-medium">PNU</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((candidate, index) => (
+                  <tr
+                    key={candidate.id}
+                    onClick={() => setSelected(candidate)}
+                    className="cursor-pointer border-b border-line-soft last:border-0 hover:bg-white/[0.03]"
+                  >
+                    <td className="mono px-3 py-2.5 text-ink-faint">{index + 1}</td>
+                    <td className="px-2 py-2.5">
+                      <GradeBadge grade={candidate.score.grade} />
+                    </td>
+                    <td className="mono px-2 py-2.5 text-right font-semibold text-ink">{candidate.score.score}</td>
+                    <td className="px-3 py-2.5 text-ink-dim">{candidate.sigunguName}</td>
+                    <td className="px-2 py-2.5 text-ink-dim">{candidate.legalDongName}</td>
+                    <td className="mono px-2 py-2.5 text-ink">{candidate.jibun}</td>
+                    <td className="max-w-[180px] px-3 py-2.5">
+                      <div className="truncate text-ink">{candidate.buildingName}</div>
+                      <div className="truncate text-[10.5px] text-ink-faint">{candidate.address}</div>
+                    </td>
+                    <td className="px-2 py-2.5 text-ink-dim">
+                      {candidate.detailUseName ?? candidate.mainUseName.replace("제1종", "1종").replace("제2종", "2종")}
+                    </td>
+                    <td className="mono px-2 py-2.5 text-right text-ink-dim">{formatNumber(candidate.platAreaM2, 1)}</td>
+                    <td className="mono px-2 py-2.5 text-right text-ink-dim">{formatNumber(candidate.platAreaPyeong, 1)}</td>
+                    <td className="mono px-2 py-2.5 text-right text-ink-dim">{formatNumber(candidate.totalFloorAreaM2, 1)}</td>
+                    <td className="mono px-3 py-2.5 text-center text-ink-dim">
+                      {candidate.farmlandStats.total > 0
+                        ? `${candidate.farmlandStats.jeon}/${candidate.farmlandStats.dap}/${candidate.farmlandStats.gwa}`
+                        : "-"}
+                    </td>
+                    <td className="px-2 py-2.5 text-center">
+                      <StatusBadge status={candidate.poi.status} />
+                    </td>
+                    <td className="mono px-2 py-2.5 text-[10.5px] text-ink-faint">{candidate.pnu ?? "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className="border-t border-line-soft px-5 py-4 text-[10.5px] leading-relaxed text-ink-faint">
+          본 리포트는 공개 데이터(건축인허가·건축물대장·연속지적도·지도 POI) 교차 분석 결과로 위반 여부를 확정하지 않습니다.
+          지도 검증이 &lsquo;{DATA_STATUS_LABEL.manual_needed}&rsquo;인 후보는 지도 미등록 사업장일 수 있어 현장 확인이 필요합니다.
+          신고 전 관할 시군구청 농지 담당 부서에서 지목·이용 현황을 확인하세요.
+        </div>
+      </div>
+
+      <CandidateDrawer candidate={selected} onClose={() => setSelected(null)} />
+    </div>
+  );
+}

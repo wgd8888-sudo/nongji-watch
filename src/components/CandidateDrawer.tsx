@@ -1,0 +1,277 @@
+"use client";
+
+import { useEffect } from "react";
+import Link from "next/link";
+import type { Candidate } from "@/lib/types";
+import { GradeBadge, Progress, SectionLabel, StatusBadge } from "./ui";
+import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
+import { formatDateTime, formatNumber } from "@/lib/format";
+
+export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate | null; onClose: () => void }) {
+  useEffect(() => {
+    if (!candidate) return;
+    const handler = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", handler);
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", handler);
+      document.body.style.overflow = "";
+    };
+  }, [candidate, onClose]);
+
+  if (!candidate) return null;
+
+  const density = candidate.platAreaM2 > 0 ? candidate.totalFloorAreaM2 / candidate.platAreaM2 : 0;
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end">
+      <button
+        type="button"
+        aria-label="닫기"
+        onClick={onClose}
+        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+      />
+      <aside className="animate-in relative flex h-full w-full max-w-[600px] flex-col overflow-y-auto border-l border-line bg-panel">
+        <div className="sticky top-0 z-10 border-b border-line-soft bg-panel/95 px-6 py-5 backdrop-blur">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <GradeBadge grade={candidate.score.grade} />
+                <span className="mono text-[11px] text-ink-faint">{candidate.pnu ?? "PNU 미확인"}</span>
+              </div>
+              <h2 className="mt-2 text-lg font-semibold text-ink">{candidate.buildingName}</h2>
+              <p className="mt-0.5 text-[12px] text-ink-dim">{candidate.address}</p>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="text-right">
+                <div className="mono text-2xl font-semibold text-ink">{candidate.score.score}</div>
+                <div className="text-[10px] text-ink-faint">종합 점수</div>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-line px-2.5 py-1.5 text-xs text-ink-dim hover:bg-white/5 hover:text-ink"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-7 px-6 py-6">
+          <section>
+            <SectionLabel>기본 정보</SectionLabel>
+            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-[12.5px]">
+              <div>
+                <dt className="text-ink-faint">시군구</dt>
+                <dd className="mt-0.5 text-ink">
+                  {candidate.sigunguName} {candidate.legalDongName}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-ink-faint">지번</dt>
+                <dd className="mono mt-0.5 text-ink">{candidate.jibun}</dd>
+              </div>
+              <div>
+                <dt className="text-ink-faint">용도</dt>
+                <dd className="mt-0.5 text-ink">
+                  {candidate.mainUseName}
+                  {candidate.detailUseName ? ` · ${candidate.detailUseName}` : ""}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-ink-faint">인허가</dt>
+                <dd className="mt-0.5 text-ink">
+                  {candidate.permitType} · {candidate.permitDate}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-ink-faint">대지면적</dt>
+                <dd className="mono mt-0.5 text-ink">
+                  {formatNumber(candidate.platAreaM2, 1)}㎡ ({formatNumber(candidate.platAreaPyeong, 1)}평)
+                </dd>
+              </div>
+              <div>
+                <dt className="text-ink-faint">연면적</dt>
+                <dd className="mono mt-0.5 text-ink">
+                  {formatNumber(candidate.totalFloorAreaM2, 1)}㎡ · {density.toFixed(2)}배
+                </dd>
+              </div>
+              <div>
+                <dt className="text-ink-faint">건축면적</dt>
+                <dd className="mono mt-0.5 text-ink">{formatNumber(candidate.buildingAreaM2, 1)}㎡</dd>
+              </div>
+              <div>
+                <dt className="text-ink-faint">건폐율</dt>
+                <dd className="mono mt-0.5 text-ink">
+                  {candidate.platAreaM2 > 0
+                    ? `${((candidate.buildingAreaM2 / candidate.platAreaM2) * 100).toFixed(1)}%`
+                    : "-"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-ink-faint">층수</dt>
+                <dd className="mono mt-0.5 text-ink">지상 {candidate.floorCount}층</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section>
+            <div className="flex items-center justify-between">
+              <SectionLabel>점수 산출 근거</SectionLabel>
+              <span className="text-[11px] text-ink-faint">
+                {GRADE_LABEL[candidate.score.grade]} · {candidate.score.score}/100
+              </span>
+            </div>
+            <div className="mt-3 space-y-3">
+              {candidate.score.factors.map((factor) => (
+                <div key={factor.key} className="panel-soft px-3.5 py-3">
+                  <div className="flex items-center justify-between text-[12px]">
+                    <span className="font-medium text-ink">{factor.label}</span>
+                    <span className="mono text-ink-dim">
+                      {factor.points}
+                      <span className="text-ink-faint">/{factor.maxPoints}</span>
+                    </span>
+                  </div>
+                  <div className="mt-2">
+                    <Progress value={factor.points} max={factor.maxPoints} />
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-ink-faint">{factor.detail}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section>
+            <div className="flex items-center justify-between">
+              <SectionLabel>지도 실영업 검증</SectionLabel>
+              <StatusBadge status={candidate.poi.status} />
+            </div>
+            <div className="mt-3 space-y-2">
+              {candidate.poi.providers.length === 0 ? (
+                <p className="text-[12px] text-ink-faint">조회된 제공자가 없습니다.</p>
+              ) : (
+                candidate.poi.providers.map((provider) => (
+                  <div
+                    key={`${provider.provider}-${provider.checkedAt}`}
+                    className="panel-soft flex items-start justify-between gap-3 px-3.5 py-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[12px] font-medium uppercase text-ink-dim">{provider.provider}</span>
+                        <StatusBadge status={provider.status} />
+                      </div>
+                      <div className="mt-1 truncate text-[12px] text-ink">
+                        {provider.matchedName ?? "일치 장소 없음"}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-ink-faint">
+                        {provider.address ?? "-"}
+                        {provider.message ? ` · ${provider.message}` : ""}
+                      </div>
+                    </div>
+                    <div className="mono shrink-0 text-right text-[11px] text-ink-dim">
+                      {provider.distanceM !== null ? `${provider.distanceM}m` : "-"}
+                      <div className="text-ink-faint">
+                        {provider.nameSimilarity !== null ? `${Math.round(provider.nameSimilarity * 100)}%` : ""}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+
+          <section>
+            <div className="flex items-center justify-between">
+              <SectionLabel>인접 농지 (1:N)</SectionLabel>
+              <span className="text-[11px] text-ink-faint">
+                {candidate.farmlandStats.total}필지 · 전 {candidate.farmlandStats.jeon} · 답{" "}
+                {candidate.farmlandStats.dap} · 과 {candidate.farmlandStats.gwa}
+              </span>
+            </div>
+            {candidate.farmlands.length === 0 ? (
+              <p className="mt-3 text-[12px] text-ink-faint">설정 반경 내 전·답·과 필지가 없습니다.</p>
+            ) : (
+              <div className="mt-3 overflow-hidden rounded-xl border border-line-soft">
+                <table className="w-full text-[11.5px]">
+                  <thead className="bg-white/[0.03] text-ink-faint">
+                    <tr>
+                      <th className="px-3 py-2 text-left font-medium">PNU</th>
+                      <th className="px-3 py-2 text-left font-medium">지번</th>
+                      <th className="px-3 py-2 text-center font-medium">지목</th>
+                      <th className="px-3 py-2 text-right font-medium">면적(㎡)</th>
+                      <th className="px-3 py-2 text-right font-medium">거리</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {candidate.farmlands.map((parcel) => (
+                      <tr key={parcel.pnu} className="border-t border-line-soft">
+                        <td className="mono px-3 py-2 text-ink-dim">{parcel.pnu}</td>
+                        <td className="px-3 py-2 text-ink">
+                          {parcel.legalDongName} {parcel.jibun}
+                        </td>
+                        <td className="px-3 py-2 text-center">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                              parcel.jimok === "전"
+                                ? "bg-rose-500/10 text-rose-300"
+                                : parcel.jimok === "답"
+                                  ? "bg-sky-500/10 text-sky-300"
+                                  : "bg-violet-500/10 text-violet-300"
+                            }`}
+                          >
+                            {parcel.jimok}
+                          </span>
+                        </td>
+                        <td className="mono px-3 py-2 text-right text-ink-dim">
+                          {formatNumber(parcel.areaM2, 1)}
+                        </td>
+                        <td className="mono px-3 py-2 text-right text-ink-dim">{parcel.distanceM}m</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="panel-soft px-4 py-3 text-[11px] text-ink-faint">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span>
+                원천 상태: <b className="text-ink-dim">{DATA_STATUS_LABEL[candidate.sourceStatus]}</b>
+              </span>
+              <span>
+                최초 수집: <b className="text-ink-dim">{formatDateTime(candidate.firstSeenAt)}</b>
+              </span>
+              <span>
+                최근 수집: <b className="text-ink-dim">{formatDateTime(candidate.lastSeenAt)}</b>
+              </span>
+              <span>
+                누적: <b className="text-ink-dim">{candidate.seenCount}회</b>
+              </span>
+            </div>
+          </section>
+
+          <div className="flex gap-2 pb-4">
+            <Link
+              href="/reports"
+              className="flex-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-center text-[12px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+            >
+              리포트에서 보기
+            </Link>
+            <a
+              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(candidate.address)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex-1 rounded-lg border border-line px-3 py-2 text-center text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink"
+            >
+              지도에서 열기
+            </a>
+          </div>
+        </div>
+      </aside>
+    </div>
+  );
+}

@@ -1,0 +1,139 @@
+import type { Candidate, PipelineOptions } from "../types";
+import { DATA_STATUS_LABEL, GRADE_LABEL } from "../constants";
+import { formatDateTime } from "../format";
+
+export interface MarkdownMeta {
+  generatedAt?: string;
+  options?: Pick<PipelineOptions, "baseDate" | "months" | "radiusM" | "minPlatAreaM2" | "maxPlatAreaM2">;
+  range?: { from: string; to: string };
+  dataMode?: "live" | "mock" | "mixed";
+  storeName?: string;
+}
+
+function cell(value: unknown): string {
+  const text = value === null || value === undefined ? "" : String(value);
+  return text.replace(/\|/g, "\\|").replace(/\n/g, " ");
+}
+
+function modeLabel(mode?: MarkdownMeta["dataMode"]): string {
+  if (mode === "live") return "실데이터";
+  if (mode === "mixed") return "실데이터+목업 혼합";
+  return "목업(샘플)";
+}
+
+/** 현장 확인·신고 정리용 Markdown 리포트 */
+export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta = {}): string {
+  const generatedAt = meta.generatedAt ?? new Date().toISOString();
+  const lines: string[] = [];
+
+  lines.push("# 농지법 위반 포상 대상 후보 리포트");
+  lines.push("");
+  lines.push(`- 생성 시각: ${formatDateTime(generatedAt)} (KST)`);
+  if (meta.range) lines.push(`- 조회 기간: ${meta.range.from} ~ ${meta.range.to}`);
+  if (meta.options) {
+    lines.push(
+      `- 조건: 대지 ${Math.round(meta.options.minPlatAreaM2)}~${Math.round(meta.options.maxPlatAreaM2)}㎡ · 인접 반경 ${meta.options.radiusM}m`,
+    );
+  }
+  lines.push(`- 데이터 모드: ${modeLabel(meta.dataMode)}`);
+  lines.push(`- 후보 수: ${candidates.length}건`);
+  lines.push("");
+  lines.push("> 본 리포트는 공개 데이터 교차 분석 결과로, 위반 여부를 확정하지 않습니다. 현장 확인과 관할 행정청 사실관계 확인이 필요합니다.");
+  lines.push("");
+
+  if (meta.dataMode !== "live") {
+    lines.push(
+      "> ⚠️ 일부 또는 전체 데이터가 목업입니다. 실제 신고 자료로 사용하기 전에 API 키를 설정해 실데이터로 다시 실행하세요.",
+    );
+    lines.push("");
+  }
+
+  lines.push("## 요약");
+  lines.push("");
+  lines.push("| # | 등급 | 점수 | 시군구 | 지번 | 상호 | 대지(㎡) | 인접 농지 | 지도 검증 |");
+  lines.push("|---:|---|---:|---|---|---|---:|---|---|");
+  candidates.forEach((candidate, index) => {
+    lines.push(
+      `| ${index + 1} | ${GRADE_LABEL[candidate.score.grade]} | ${candidate.score.score} | ${cell(
+        candidate.sigunguName,
+      )} | ${cell(candidate.jibun)} | ${cell(candidate.buildingName)} | ${candidate.platAreaM2} | ${
+        candidate.farmlandStats.total
+      }필지 (전 ${candidate.farmlandStats.jeon}/답 ${candidate.farmlandStats.dap}/과 ${candidate.farmlandStats.gwa}) | ${
+        DATA_STATUS_LABEL[candidate.poi.status]
+      } |`,
+    );
+  });
+  lines.push("");
+
+  lines.push("## 후보 상세");
+  lines.push("");
+  candidates.forEach((candidate, index) => {
+    lines.push(`### ${index + 1}. ${candidate.buildingName} — ${candidate.score.score}점 (${GRADE_LABEL[candidate.score.grade]})`);
+    lines.push("");
+    lines.push(`- 주소: ${candidate.address || `${candidate.sigunguName} ${candidate.legalDongName} ${candidate.jibun}`}`);
+    lines.push(`- PNU: ${candidate.pnu ?? "확인 필요"}`);
+    lines.push(`- 용도: ${candidate.mainUseName}${candidate.detailUseName ? ` / ${candidate.detailUseName}` : ""}`);
+    lines.push(`- 인허가: ${candidate.permitType} ${candidate.permitDate}`);
+    lines.push(
+      `- 대지 ${candidate.platAreaM2}㎡ (${candidate.platAreaPyeong}평) / 연면적 ${candidate.totalFloorAreaM2}㎡ / 지상 ${candidate.floorCount}층`,
+    );
+    lines.push(
+      `- 지도 검증: ${DATA_STATUS_LABEL[candidate.poi.status]}${
+        candidate.poi.primaryName ? ` — ${candidate.poi.primaryName}` : ""
+      }`,
+    );
+    lines.push("");
+    lines.push("**점수 산출 근거**");
+    lines.push("");
+    lines.push("| 항목 | 점수 | 상세 |");
+    lines.push("|---|---:|---|");
+    for (const factor of candidate.score.factors) {
+      lines.push(`| ${factor.label} | ${factor.points}/${factor.maxPoints} | ${cell(factor.detail)} |`);
+    }
+    lines.push("");
+
+    if (candidate.farmlands.length > 0) {
+      lines.push("**인접 농지 (1:N)**");
+      lines.push("");
+      lines.push("| PNU | 법정동 | 지번 | 지목 | 면적(㎡) | 거리(m) |");
+      lines.push("|---|---|---|---|---:|---:|");
+      for (const parcel of candidate.farmlands) {
+        lines.push(
+          `| ${parcel.pnu} | ${cell(parcel.legalDongName)} | ${cell(parcel.jibun)} | ${parcel.jimok} | ${parcel.areaM2} | ${
+            parcel.distanceM
+          } |`,
+        );
+      }
+      lines.push("");
+    }
+
+    if (candidate.poi.providers.length > 0) {
+      lines.push("**지도 제공자별 결과**");
+      lines.push("");
+      lines.push("| 제공자 | 상태 | 장소명 | 거리(m) | 메시지 |");
+      lines.push("|---|---|---|---:|---|");
+      for (const provider of candidate.poi.providers) {
+        lines.push(
+          `| ${provider.provider} | ${DATA_STATUS_LABEL[provider.status]} | ${cell(provider.matchedName ?? "-")} | ${
+            provider.distanceM ?? "-"
+          } | ${cell(provider.message ?? "")} |`,
+        );
+      }
+      lines.push("");
+    }
+  });
+
+  lines.push("## 유의사항");
+  lines.push("");
+  lines.push("- 건축인허가·건축물대장은 신고된 용도 기준이며, 실제 토지 이용과 다를 수 있습니다.");
+  lines.push("- 지도 POI 매칭은 상호·주소 유사도 기반이므로 동일 상호의 다른 지점과 혼동될 수 있습니다.");
+  lines.push("- 인접 농지 거리는 필지 중심점 기준 근사값이며, 실제 경계 접함 여부는 지적도 확인이 필요합니다.");
+  lines.push("- 신고 전 관할 시군구청 농지 담당 부서에서 지목·이용 현황을 확인하세요.");
+  lines.push("");
+
+  return lines.join("\n");
+}
+
+export function markdownFileName(baseDate: string): string {
+  return `농지법_위반_후보_${baseDate.replace(/-/g, "")}.md`;
+}

@@ -1,0 +1,491 @@
+import type {
+  Candidate,
+  DataStatus,
+  FarmlandParcel,
+  PipelineOptions,
+  RunSummary,
+  StageLog,
+} from "../types";
+import { normalizeOptions } from "../config/options";
+import { resolveDateRange, isWithinRange, formatISODate } from "../date-range";
+import { createAdapters, type AdapterBundle, type AdapterEnv } from "../adapters";
+import type { CollectContext } from "../adapters/types";
+import { filterSmallFacilities, m2ToPyeong, normalizeJimok, selectAdjacentFarmlands } from "../filter";
+import { ensurePnu } from "../pnu";
+import { scoreCandidate } from "../scoring";
+import { createStore } from "../store";
+import { LocalJsonStore } from "../store/local";
+import { findRegion } from "../config/regions";
+import type { BuildingRecord, PoiSummary } from "../types";
+
+const MAX_CANDIDATES_PER_RUN = 150;
+
+export interface RunDeps {
+  adapters?: AdapterBundle;
+  store?: ReturnType<typeof createStore>;
+  now?: () => Date;
+}
+
+function newRunId(now: Date): string {
+  const stamp = now.toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `run-${stamp}-${rand}`;
+}
+
+function emptyPoiStats(): PoiSummary {
+  return {
+    status: "manual_needed",
+    matchedCount: 0,
+    respondedCount: 0,
+    primaryName: null,
+    primaryCategory: null,
+    providers: [],
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+function farmlandStatsOf(parcels: FarmlandParcel[]) {
+  let jeon = 0;
+  let dap = 0;
+  let gwa = 0;
+  let area = 0;
+  let nearest: number | null = null;
+  for (const parcel of parcels) {
+    const jimok = normalizeJimok(parcel.jimok as string);
+    if (jimok === "전") jeon += 1;
+    else if (jimok === "답") dap += 1;
+    else if (jimok === "과") gwa += 1;
+    area += Number(parcel.areaM2) || 0;
+    if (nearest === null || parcel.distanceM < nearest) nearest = parcel.distanceM;
+  }
+  return {
+    total: parcels.length,
+    jeon,
+    dap,
+    gwa,
+    areaM2: Math.round(area * 10) / 10,
+    nearestM: nearest !== null ? Math.round(nearest * 10) / 10 : null,
+  };
+}
+
+function buildCandidate(params: {
+  record: BuildingRecord;
+  farmlands: FarmlandParcel[];
+  poi: PoiSummary;
+  runId: string;
+  nowISO: string;
+}): Candidate {
+  const { record, farmlands, poi, runId, nowISO } = params;
+  const sigunguName = findRegion(record.sigunguCode)?.name ?? "";
+  const pnu = ensurePnu(record);
+  const id = pnu ?? `rec-${record.sigunguCode || "00000"}-${record.sourceId}`;
+  const platAreaPyeong = m2ToPyeong(record.platAreaM2);
+  const farmlandStats = farmlandStatsOf(farmlands);
+  const score = scoreCandidate({
+    poi,
+    platAreaM2: record.platAreaM2,
+    totalFloorAreaM2: record.totalFloorAreaM2,
+    farmlands,
+  });
+
+  return {
+    id,
+    pnu,
+    sigunguCode: record.sigunguCode,
+    sigunguName,
+    legalDongCode: record.legalDongCode,
+    legalDongName: record.legalDongName,
+    jibun: record.jibun,
+    address: record.address,
+    buildingName: record.buildingName || "(상호 없음)",
+    mainUseName: record.mainUseName,
+    detailUseName: record.detailUseName,
+    permitType: record.permitType,
+    permitDate: record.permitDate,
+    platAreaM2: Math.round(record.platAreaM2 * 10) / 10,
+    totalFloorAreaM2: Math.round(record.totalFloorAreaM2 * 10) / 10,
+    buildingAreaM2: Math.round(record.buildingAreaM2 * 10) / 10,
+    floorCount: record.floorCount,
+    platAreaPyeong,
+    poi,
+    farmlands,
+    farmlandStats,
+    score,
+    sourceStatus: record.sourceStatus,
+    firstSeenAt: nowISO,
+    lastSeenAt: nowISO,
+    seenCount: 1,
+    lastRunId: runId,
+  };
+}
+
+function pickDataMode(statuses: DataStatus[]): RunSummary["dataMode"] {
+  if (statuses.length === 0) return "mock";
+  const hasMock = statuses.includes("mock");
+  const hasLive = statuses.some((s) => s !== "mock");
+  if (hasMock && hasLive) return "mixed";
+  return hasMock ? "mock" : "live";
+}
+
+/**
+ * 파이프라인 실행: 수집 → 필터 → 공간 매칭 → POI 검증 → 스코어링 → UPSERT
+ * 단계별 실패는 로그에 남기고 가능한 범위에서 계속 진행한다.
+ */
+export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: RunDeps = {}): Promise<RunSummary> {
+  const nowFn = deps.now ?? (() => new Date());
+  const startedAtDate = nowFn();
+  const runId = newRunId(startedAtDate);
+  const options = normalizeOptions(rawOptions);
+  const range = resolveDateRange(options.baseDate, options.months);
+
+  const env: AdapterEnv = {
+    dataGoKrKey: process.env.DATA_GO_KR_API_KEY,
+    vworldKey: process.env.VWORLD_API_KEY,
+    vworldDomain: process.env.VWORLD_DOMAIN,
+    naverClientId: process.env.NAVER_CLIENT_ID,
+    naverClientSecret: process.env.NAVER_CLIENT_SECRET,
+    naverHubClientId: process.env.NAVER_API_HUB_CLIENT_ID,
+    naverHubClientSecret: process.env.NAVER_API_HUB_CLIENT_SECRET,
+    kakaoRestKey: process.env.KAKAO_REST_API_KEY,
+    googleMapsKey: process.env.GOOGLE_MAPS_API_KEY,
+    forceMock: options.forceMock,
+  };
+
+  const adapters = deps.adapters ?? createAdapters(env);
+  const store = deps.store ?? createStore();
+
+  const stages: StageLog[] = [];
+  const warnings: string[] = [];
+  const counts = {
+    collected: 0,
+    filtered: 0,
+    withFarmland: 0,
+    poiVerified: 0,
+    scored: 0,
+    inserted: 0,
+    updated: 0,
+  };
+
+  const addStage = (
+    stage: StageLog["stage"],
+    status: StageLog["status"],
+    message: string,
+    count: number | null,
+    startedMs: number,
+    details: string[] = [],
+  ) => {
+    stages.push({
+      stage,
+      status,
+      message,
+      count,
+      durationMs: Date.now() - startedMs,
+      at: nowFn().toISOString(),
+      details,
+    });
+  };
+
+  // 설정에 없는 시군구 코드도 코드 그대로 조회할 수 있게 최소 Region으로 보완한다.
+  const context: CollectContext = {
+    regions: options.regionCodes.map(
+      (code) =>
+        findRegion(code) ?? {
+          code,
+          name: code,
+          sido: "",
+          sigunguCd: code,
+          active: true,
+        },
+    ),
+    range,
+    forceMock: options.forceMock,
+    log: (message) => warnings.push(message),
+  };
+
+  const targetRegions = options.regionCodes;
+
+  // ── 1. 수집 ───────────────────────────────────────────────
+  let permits: BuildingRecord[] = [];
+  let collectStarted = Date.now();
+  try {
+    const collected = await adapters.buildings.fetchPermits(context);
+    permits = collected.records;
+    counts.collected = permits.length;
+    addStage(
+      "collect",
+      collected.status === "api_error"
+        ? collected.records.length > 0
+          ? "partial"
+          : "error"
+        : collected.records.length > 0
+          ? "ok"
+          : "partial",
+      collected.message,
+      permits.length,
+      collectStarted,
+      [
+        `소스: ${collected.message.includes("목업") ? "목업" : adapters.buildings.name}`,
+        `기간: ${range.from} ~ ${range.to}`,
+        `지역: ${context.regions.map((r) => (r.sido ? `${r.sido} ${r.name}` : r.name)).join(", ") || targetRegions.join(", ")}`,
+      ],
+    );
+  } catch (error) {
+    addStage("collect", "error", error instanceof Error ? error.message : "수집 실패", 0, collectStarted);
+  }
+
+  // 기간·지역 필터 (원천이 기간 필터를 지원하지 않는 경우 대비)
+  const inScope = permits.filter((record) => {
+    if (!record.permitDate) return true;
+    if (!isWithinRange(record.permitDate, range)) return false;
+    if (targetRegions.length > 0 && record.sigunguCode && !targetRegions.includes(record.sigunguCode)) return false;
+    return true;
+  });
+
+  // ── 2. 필터 ───────────────────────────────────────────────
+  const filterStarted = Date.now();
+  const deduped = new Map<string, BuildingRecord>();
+  for (const record of inScope) {
+    const pnu = ensurePnu(record);
+    const key = pnu ?? `${record.sigunguCode}-${record.sourceId}`;
+    if (!deduped.has(key)) deduped.set(key, { ...record, pnu });
+  }
+
+  const { passed, rejected } = filterSmallFacilities([...deduped.values()], {
+    minPlatAreaM2: options.minPlatAreaM2,
+    maxPlatAreaM2: options.maxPlatAreaM2,
+  });
+  counts.filtered = passed.length;
+
+  const rejectSummary = new Map<string, number>();
+  for (const { reason } of rejected) {
+    const head = reason.replace(/[\d.]+/g, "#").split("<")[0].trim();
+    rejectSummary.set(head, (rejectSummary.get(head) ?? 0) + 1);
+  }
+
+  addStage(
+    "filter",
+    passed.length > 0 ? "ok" : "partial",
+    `대상 ${inScope.length}건 중 소규모 근린생활시설 ${passed.length}건 선별`,
+    passed.length,
+    filterStarted,
+    [
+      `기준: 근린생활시설(1·2종) + 대지 ${options.minPlatAreaM2}~${options.maxPlatAreaM2}㎡ (${m2ToPyeong(
+        options.minPlatAreaM2,
+      )}~${m2ToPyeong(options.maxPlatAreaM2)}평)`,
+      ...[...rejectSummary.entries()].slice(0, 4).map(([reason, count]) => `제외 ${count}건 — ${reason}`),
+    ],
+  );
+
+  // 건축물대장 보강 (연면적·주용도가 비어 있는 건만)
+  const targets = passed.slice(0, MAX_CANDIDATES_PER_RUN);
+  if (passed.length > MAX_CANDIDATES_PER_RUN) {
+    warnings.push(
+      `이번 실행에서는 상위 ${MAX_CANDIDATES_PER_RUN}건만 상세 검증했습니다 (대상 ${passed.length}건).`,
+    );
+  }
+
+  for (const record of targets) {
+    if (record.totalFloorAreaM2 > 0 && record.platAreaM2 > 0) continue;
+    try {
+      const detail = await adapters.buildings.fetchRegisterDetail(record, context);
+      if (detail.platAreaM2) record.platAreaM2 = detail.platAreaM2;
+      if (detail.totalFloorAreaM2) record.totalFloorAreaM2 = detail.totalFloorAreaM2;
+      if (detail.buildingAreaM2) record.buildingAreaM2 = detail.buildingAreaM2;
+      if (detail.mainUseName) record.mainUseName = detail.mainUseName;
+      if (detail.detailUseName) record.detailUseName = detail.detailUseName;
+    } catch {
+      // 상세 보강 실패는 치명적이지 않다
+    }
+  }
+
+  // ── 3. 공간 매칭 ──────────────────────────────────────────
+  const spatialStarted = Date.now();
+  const spatialResults: { record: BuildingRecord; farmlands: FarmlandParcel[] }[] = [];
+  let spatialErrors = 0;
+
+  for (const record of targets) {
+    const pnu = ensurePnu(record);
+    let lat = record.lat;
+    let lng = record.lng;
+
+    if ((lat === null || lng === null) && record.address) {
+      try {
+        const point = await adapters.parcels.geocode(record.address);
+        if (point) {
+          lat = point.lat;
+          lng = point.lng;
+        }
+      } catch {
+        // 지오코딩 실패 → 수동 확인 대상
+      }
+    }
+    record.lat = lat;
+    record.lng = lng;
+
+    try {
+      const result = await adapters.parcels.findNearby({
+        pnu,
+        address: record.address,
+        jibun: record.jibun,
+        legalDongCode: record.legalDongCode,
+        legalDongName: record.legalDongName,
+        lat,
+        lng,
+        radiusM: options.radiusM,
+      });
+      if (result.status === "api_error") spatialErrors += 1;
+
+      const adjacent = selectAdjacentFarmlands(
+        result.parcels,
+        pnu,
+        options.radiusM,
+      ).filter((parcel) => parcel.pnu !== pnu);
+
+      spatialResults.push({ record, farmlands: adjacent });
+    } catch {
+      spatialErrors += 1;
+      spatialResults.push({ record, farmlands: [] });
+    }
+  }
+
+  counts.withFarmland = spatialResults.filter((r) => r.farmlands.length > 0).length;
+  addStage(
+    "spatial",
+    spatialErrors > 0 ? (spatialResults.length > 0 ? "partial" : "error") : "ok",
+    `반경 ${options.radiusM}m 내 전·답·과 필지 매칭 — ${counts.withFarmland}/${spatialResults.length}건에 인접 농지 존재`,
+    spatialResults.reduce((sum, r) => sum + r.farmlands.length, 0),
+    spatialStarted,
+    [
+      `자기 필지(동일 PNU) 제외 적용`,
+      `지목 필터: 전·답·과`,
+      ...(spatialErrors > 0 ? [`조회 실패 ${spatialErrors}건 — 수동 확인 필요`] : []),
+    ],
+  );
+
+  // ── 4. POI 검증 ──────────────────────────────────────────
+  const poiStarted = Date.now();
+  const poiResults: { record: BuildingRecord; farmlands: FarmlandParcel[]; poi: PoiSummary }[] = [];
+  let poiErrors = 0;
+
+  for (const item of spatialResults) {
+    try {
+      const poi = await adapters.poi.verify({
+        pnu: ensurePnu(item.record),
+        buildingName: item.record.buildingName,
+        address: item.record.address,
+        jibun: item.record.jibun,
+        legalDongName: item.record.legalDongName,
+        lat: item.record.lat,
+        lng: item.record.lng,
+      });
+      if (poi.status === "api_error") poiErrors += 1;
+      poiResults.push({ ...item, poi });
+    } catch {
+      poiErrors += 1;
+      poiResults.push({ ...item, poi: emptyPoiStats() });
+    }
+  }
+
+  counts.poiVerified = poiResults.filter((r) => r.poi.status === "verified").length;
+  addStage(
+    "poi",
+    poiErrors > 0 ? "partial" : "ok",
+    `지도 실영업 검증 — ${counts.poiVerified}건 확인, ${poiResults.filter((r) => r.poi.status === "manual_needed").length}건 수동 확인, ${poiErrors}건 오류`,
+    poiResults.length,
+    poiStarted,
+    [
+      `검증 소스: ${adapters.status.poi.providers.length > 0 ? adapters.status.poi.providers.join(", ") : "목업"}`,
+      ...(poiErrors > 0 ? ["일부 제공자 호출 실패 — 해당 후보는 수동 확인 대상"] : []),
+    ],
+  );
+
+  // ── 5. 스코어링 ──────────────────────────────────────────
+  const scoreStarted = Date.now();
+  const nowISO = nowFn().toISOString();
+  const candidates = poiResults.map((item) =>
+    buildCandidate({
+      record: item.record,
+      farmlands: item.farmlands,
+      poi: item.poi,
+      runId,
+      nowISO,
+    }),
+  );
+  candidates.sort((a, b) => b.score.score - a.score.score);
+  counts.scored = candidates.length;
+
+  const highCount = candidates.filter((c) => c.score.grade === "high").length;
+  const mediumCount = candidates.filter((c) => c.score.grade === "medium").length;
+  addStage(
+    "score",
+    candidates.length > 0 ? "ok" : "partial",
+    `후보 ${candidates.length}건 스코어링 — 우선 확인 ${highCount}건 / 검토 ${mediumCount}건`,
+    candidates.length,
+    scoreStarted,
+    ["가중치: 지도 매칭 30 · 밀도 25 · 인접 필지 25 · 전 포함 20"],
+  );
+
+  // ── 6. UPSERT 저장 ───────────────────────────────────────
+  const storeStarted = Date.now();
+  let activeStore = store;
+  let storeNote = "";
+
+  try {
+    const result = await activeStore.upsert(candidates);
+    counts.inserted = result.inserted;
+    counts.updated = result.updated;
+    storeNote = `신규 ${result.inserted}건 · 갱신 ${result.updated}건`;
+  } catch (error) {
+    const fallback = new LocalJsonStore();
+    try {
+      const result = await fallback.upsert(candidates);
+      counts.inserted = result.inserted;
+      counts.updated = result.updated;
+      activeStore = fallback;
+      warnings.push(
+        `${store.name} 저장 실패 → 로컬 JSON으로 대체했습니다: ${
+          error instanceof Error ? error.message : "알 수 없는 오류"
+        }`,
+      );
+      storeNote = `(대체 저장소) 신규 ${result.inserted}건 · 갱신 ${result.updated}건`;
+    } catch (fallbackError) {
+      warnings.push(
+        `저장 실패: ${fallbackError instanceof Error ? fallbackError.message : "알 수 없는 오류"}`,
+      );
+      storeNote = "저장 실패";
+    }
+  }
+
+  addStage(
+    "store",
+    storeNote.startsWith("저장 실패") ? "error" : "ok",
+    `${activeStore.name} UPSERT — ${storeNote}`,
+    counts.inserted + counts.updated,
+    storeStarted,
+    ["키: PNU(없으면 시군구-원천ID) — 동일 후보는 갱신되며 최초 수집 시각과 누적 횟수를 유지"],
+  );
+
+  const finishedAtDate = nowFn();
+  const dataStatuses: DataStatus[] = [
+    ...permits.map((p) => p.sourceStatus),
+    ...poiResults.map((r) => r.poi.status),
+  ];
+
+  return {
+    runId,
+    startedAt: startedAtDate.toISOString(),
+    finishedAt: finishedAtDate.toISOString(),
+    durationMs: finishedAtDate.getTime() - startedAtDate.getTime(),
+    options,
+    range,
+    dataMode: options.forceMock ? "mock" : pickDataMode(dataStatuses),
+    stages,
+    counts,
+    warnings,
+    candidates,
+  };
+}
+
+export function currentRunStamp(): string {
+  return formatISODate(new Date());
+}

@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import { buildCsv, CSV_COLUMNS, escapeCsvCell } from "../report/csv";
+import { buildMarkdownReport } from "../report/markdown";
+import type { Candidate } from "../types";
+
+function candidate(overrides: Partial<Candidate> = {}): Candidate {
+  return {
+    id: "4372025000104120003",
+    pnu: "4372025000104120003",
+    sigunguCode: "43720",
+    sigunguName: "진천군",
+    legalDongCode: "4372025000",
+    legalDongName: "성석리",
+    jibun: "412-3",
+    address: "충청북도 진천군 성석리 412-3",
+    buildingName: "성석 카페, \"온달\"",
+    mainUseName: "제2종근린생활시설",
+    detailUseName: "휴게음식점",
+    permitType: "허가",
+    permitDate: "2026-01-10",
+    platAreaM2: 168.4,
+    totalFloorAreaM2: 214.6,
+    buildingAreaM2: 92.1,
+    floorCount: 2,
+    platAreaPyeong: 50.9,
+    poi: {
+      status: "verified",
+      matchedCount: 2,
+      respondedCount: 2,
+      primaryName: "성석 카페 온달",
+      primaryCategory: "카페",
+      providers: [
+        {
+          provider: "kakao",
+          status: "verified",
+          matchedName: "성석 카페 온달",
+          category: "카페",
+          address: "충북 진천군 진천읍 성석리 412-3",
+          distanceM: 12.4,
+          nameSimilarity: 0.98,
+          message: "지번 주소 일치",
+          checkedAt: "2026-11-29T00:00:00.000Z",
+        },
+      ],
+      checkedAt: "2026-11-29T00:00:00.000Z",
+    },
+    farmlands: [
+      {
+        pnu: "4372025000104130001",
+        legalDongCode: "4372025000",
+        legalDongName: "성석리",
+        jibun: "413",
+        jimok: "전",
+        areaM2: 980.5,
+        distanceM: 12.5,
+        sourceStatus: "verified",
+      },
+    ],
+    farmlandStats: { total: 1, jeon: 1, dap: 0, gwa: 0, areaM2: 980.5, nearestM: 12.5 },
+    score: {
+      score: 78,
+      grade: "high",
+      factors: [
+        { key: "poi", label: "지도 장소 매칭", points: 22, maxPoints: 30, detail: "지도에서 확인된 장소 2곳" },
+        { key: "density", label: "대지면적 대비 연면적", points: 21, maxPoints: 25, detail: "1.27배" },
+      ],
+    },
+    sourceStatus: "verified",
+    firstSeenAt: "2026-11-01T00:00:00.000Z",
+    lastSeenAt: "2026-11-29T00:00:00.000Z",
+    seenCount: 3,
+    lastRunId: "run-1",
+    ...overrides,
+  };
+}
+
+describe("CSV 내보내기", () => {
+  it("쉼표·따옴표·개행을 이스케이프한다", () => {
+    expect(escapeCsvCell("성석 카페, 온달")).toBe('"성석 카페, 온달"');
+    expect(escapeCsvCell('그는 "카페"라고 했다')).toBe('"그는 ""카페""라고 했다"');
+    expect(escapeCsvCell("줄1\n줄2")).toBe('"줄1\n줄2"');
+    expect(escapeCsvCell(null)).toBe("");
+  });
+
+  it("헤더와 행 수가 일치하고 BOM을 붙인다", () => {
+    const csv = buildCsv([candidate(), candidate({ id: "4372025000104130001" })]);
+    expect(csv.startsWith("\uFEFF")).toBe(true);
+    const lines = csv.replace("\uFEFF", "").split("\r\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[0].split(",")).toHaveLength(CSV_COLUMNS.length);
+    expect(lines[1]).toContain('"성석 카페, ""온달"""');
+  });
+
+  it("BOM을 끌 수 있다", () => {
+    expect(buildCsv([], { bom: false })).toBe(CSV_COLUMNS.join(","));
+  });
+});
+
+describe("Markdown 리포트", () => {
+  it("요약·상세·유의사항을 포함한다", () => {
+    const md = buildMarkdownReport([candidate()], {
+      generatedAt: "2026-11-29T12:00:00.000Z",
+      range: { from: "2025-05-29", to: "2026-11-29" },
+      options: { baseDate: "2026-11-29", months: 18, radiusM: 30, minPlatAreaM2: 99, maxPlatAreaM2: 661 },
+      dataMode: "live",
+    });
+    expect(md).toContain("# 농지법 위반 포상 대상 후보 리포트");
+    expect(md).toContain("| 1 | 우선 확인 | 78 |");
+    expect(md).toContain("### 1. 성석 카페");
+    expect(md).toContain("4372025000104130001");
+    expect(md).toContain("## 유의사항");
+    expect(md).not.toContain("⚠️ 일부 또는 전체 데이터가 목업입니다");
+  });
+
+  it("목업 데이터면 경고 문구를 넣는다", () => {
+    const md = buildMarkdownReport([candidate()], { dataMode: "mock" });
+    expect(md).toContain("목업");
+    expect(md).toContain("⚠️");
+  });
+
+  it("파이프 문자를 이스케이프한다", () => {
+    const md = buildMarkdownReport([candidate({ buildingName: "A|B 카페" })]);
+    expect(md).toContain("A\\|B 카페");
+  });
+});

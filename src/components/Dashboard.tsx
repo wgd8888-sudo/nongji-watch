@@ -1,0 +1,436 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Candidate, Region, RunSummary } from "@/lib/types";
+import { CandidateDrawer } from "./CandidateDrawer";
+import { EmptyState, GradeBadge, ScoreDial, Spinner, StatCard, StatusBadge } from "./ui";
+import { formatDateTime, formatNumber } from "@/lib/format";
+import { todayISO } from "@/lib/config/options";
+import { GRADE_LABEL } from "@/lib/constants";
+
+interface CandidatesResponse {
+  candidates: Candidate[];
+  total: number;
+  error?: string;
+}
+
+interface ConfigResponse {
+  regions: Region[];
+  dataMode: "live" | "mock" | "mixed";
+}
+
+const DEFAULT_REGION_CODES = ["43720", "43730"];
+
+export function Dashboard() {
+  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Candidate | null>(null);
+  const [running, setRunning] = useState(false);
+  const [runNote, setRunNote] = useState<string | null>(null);
+  const [regions, setRegions] = useState<Region[]>([]);
+
+  const [regionFilter, setRegionFilter] = useState<string[]>([]);
+  const [gradeFilter, setGradeFilter] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
+
+  const [baseDate, setBaseDate] = useState(todayISO());
+  const [months, setMonths] = useState(18);
+  const [minPyeong, setMinPyeong] = useState(30);
+  const [maxPyeong, setMaxPyeong] = useState(200);
+  const [radiusM, setRadiusM] = useState(30);
+  const [runRegions, setRunRegions] = useState<string[]>(DEFAULT_REGION_CODES);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await fetch("/api/candidates", { cache: "no-store" });
+      const data = (await response.json()) as CandidatesResponse;
+      if (!response.ok) throw new Error(data.error ?? "후보를 불러오지 못했습니다");
+      setCandidates(data.candidates);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "후보를 불러오지 못했습니다");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    fetch("/api/config")
+      .then((r) => r.json())
+      .then((data: ConfigResponse) => {
+        if (Array.isArray(data.regions) && data.regions.length > 0) {
+          setRegions(data.regions);
+          const active = data.regions.filter((r) => r.active).map((r) => r.code);
+          if (active.length > 0) {
+            setRunRegions(active);
+            setRegionFilter(active);
+          }
+        }
+      })
+      .catch(() => undefined);
+  }, [load]);
+
+  const runPipeline = useCallback(async () => {
+    setRunning(true);
+    setRunNote(null);
+    try {
+      const response = await fetch("/api/pipeline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseDate,
+          months,
+          minPlatAreaM2: Math.round(minPyeong * 3.305785),
+          maxPlatAreaM2: Math.round(maxPyeong * 3.305785),
+          radiusM,
+          regionCodes: runRegions,
+        }),
+      });
+      const data = (await response.json()) as { ok: boolean; summary?: RunSummary; error?: string };
+      if (!response.ok || !data.ok || !data.summary) throw new Error(data.error ?? "파이프라인 실행 실패");
+      const summary = data.summary;
+      setRunNote(
+        `실행 완료 · 후보 ${summary.candidates.length}건 · 신규 ${summary.counts.inserted}건 / 갱신 ${summary.counts.updated}건 · ${(
+          summary.durationMs / 1000
+        ).toFixed(1)}초`,
+      );
+      await load();
+    } catch (err) {
+      setRunNote(err instanceof Error ? err.message : "파이프라인 실행 실패");
+    } finally {
+      setRunning(false);
+    }
+  }, [baseDate, months, minPyeong, maxPyeong, radiusM, runRegions, load]);
+
+  const filtered = useMemo(() => {
+    return candidates.filter((candidate) => {
+      if (regionFilter.length > 0 && !regionFilter.includes(candidate.sigunguCode)) return false;
+      if (gradeFilter.length > 0 && !gradeFilter.includes(candidate.score.grade)) return false;
+      if (query.trim()) {
+        const haystack = `${candidate.buildingName} ${candidate.address} ${candidate.jibun} ${candidate.pnu ?? ""}`.toLowerCase();
+        if (!haystack.includes(query.trim().toLowerCase())) return false;
+      }
+      return true;
+    });
+  }, [candidates, regionFilter, gradeFilter, query]);
+
+  const stats = useMemo(() => {
+    const high = filtered.filter((c) => c.score.grade === "high").length;
+    const withFarm = filtered.filter((c) => c.farmlandStats.total > 0).length;
+    const verified = filtered.filter((c) => c.poi.status === "verified").length;
+    const avg = filtered.length > 0 ? Math.round(filtered.reduce((sum, c) => sum + c.score.score, 0) / filtered.length) : 0;
+    return { high, withFarm, verified, avg };
+  }, [filtered]);
+
+  const lastUpdated = useMemo(() => {
+    if (candidates.length === 0) return null;
+    return candidates.reduce((latest, c) => (c.lastSeenAt > latest ? c.lastSeenAt : latest), candidates[0].lastSeenAt);
+  }, [candidates]);
+
+  const hasMock = candidates.some((c) => c.sourceStatus === "mock" || c.poi.status === "mock");
+
+  const toggle = (list: string[], value: string, setter: (next: string[]) => void) => {
+    setter(list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[22px] font-semibold tracking-tight text-ink">우선순위 후보</h1>
+          <p className="mt-1 text-[13px] text-ink-dim">
+            소규모 근린생활시설 · 인접 전·답·과 필지 · 지도 실영업 여부를 교차 분석한 현장 확인 대상입니다.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {lastUpdated ? (
+            <span className="text-[11px] text-ink-faint">최근 수집 {formatDateTime(lastUpdated)}</span>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="rounded-lg border border-line px-3 py-1.5 text-[12px] text-ink-dim hover:bg-white/5 hover:text-ink"
+          >
+            새로고침
+          </button>
+          <Link
+            href="/reports"
+            className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink"
+          >
+            리포트 열기
+          </Link>
+        </div>
+      </div>
+
+      {hasMock ? (
+        <div className="panel flex items-start gap-3 border-amber-500/25 bg-amber-500/[0.04] px-4 py-3">
+          <span className="mt-0.5 text-amber-300">⚠</span>
+          <p className="text-[12px] leading-relaxed text-amber-200/80">
+            현재 후보에 <b className="text-amber-200">목업 데이터</b>가 포함되어 있습니다. 실제 신고 자료로 사용하기 전에
+            파이프라인 페이지에서 외부 API 키를 설정하고 다시 실행하세요.
+          </p>
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard label="후보" value={`${filtered.length}건`} hint={`전체 ${candidates.length}건`} accent="brand" />
+        <StatCard label="우선 확인" value={`${stats.high}건`} hint={`평균 ${stats.avg}점`} accent="danger" />
+        <StatCard label="인접 농지 보유" value={`${stats.withFarm}건`} hint="반경 내 전·답·과" accent="amber" />
+        <StatCard label="지도 검증 완료" value={`${stats.verified}건`} hint="POI 실영업 매칭" />
+      </div>
+
+      <div className="panel px-4 py-4 lg:px-5">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-medium text-ink-faint">지역</span>
+            {(regions.length > 0 ? regions : []).map((region) => (
+              <button
+                key={region.code}
+                type="button"
+                onClick={() => toggle(regionFilter, region.code, setRegionFilter)}
+                className={`rounded-full border px-3 py-1 text-[11.5px] transition-colors ${
+                  regionFilter.length === 0 || regionFilter.includes(region.code)
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                    : "border-line text-ink-faint hover:text-ink-dim"
+                }`}
+              >
+                {region.name}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-medium text-ink-faint">등급</span>
+            {(["high", "medium", "low"] as const).map((grade) => (
+              <button
+                key={grade}
+                type="button"
+                onClick={() => toggle(gradeFilter, grade, setGradeFilter)}
+                className={`rounded-full border px-3 py-1 text-[11.5px] transition-colors ${
+                  gradeFilter.includes(grade)
+                    ? "border-white/20 bg-white/10 text-ink"
+                    : "border-line text-ink-faint hover:text-ink-dim"
+                }`}
+              >
+                {GRADE_LABEL[grade]}
+              </button>
+            ))}
+          </div>
+
+          <div className="ml-auto flex items-center gap-2">
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="상호 · 주소 · PNU 검색"
+              className="w-56 rounded-lg border border-line bg-canvas/60 px-3 py-1.5 text-[12px] text-ink outline-none placeholder:text-ink-faint focus:border-emerald-500/40"
+            />
+            {(regionFilter.length > 0 || gradeFilter.length > 0 || query) ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setRegionFilter([]);
+                  setGradeFilter([]);
+                  setQuery("");
+                }}
+                className="text-[11px] text-ink-faint underline-offset-2 hover:text-ink-dim hover:underline"
+              >
+                필터 초기화
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-line-soft pt-4">
+          <label className="flex flex-col gap-1">
+            <span className="text-[10.5px] text-ink-faint">기준일</span>
+            <input
+              type="date"
+              value={baseDate}
+              onChange={(event) => setBaseDate(event.target.value)}
+              className="rounded-lg border border-line bg-canvas/60 px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-emerald-500/40"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[10.5px] text-ink-faint">조회 기간(개월)</span>
+            <input
+              type="number"
+              min={1}
+              max={60}
+              value={months}
+              onChange={(event) => setMonths(Number(event.target.value) || 18)}
+              className="mono w-24 rounded-lg border border-line bg-canvas/60 px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-emerald-500/40"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[10.5px] text-ink-faint">대지면적(평)</span>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min={1}
+                value={minPyeong}
+                onChange={(event) => setMinPyeong(Number(event.target.value) || 0)}
+                className="mono w-20 rounded-lg border border-line bg-canvas/60 px-2 py-1.5 text-[12px] text-ink outline-none focus:border-emerald-500/40"
+              />
+              <span className="text-ink-faint">~</span>
+              <input
+                type="number"
+                min={1}
+                value={maxPyeong}
+                onChange={(event) => setMaxPyeong(Number(event.target.value) || 0)}
+                className="mono w-20 rounded-lg border border-line bg-canvas/60 px-2 py-1.5 text-[12px] text-ink outline-none focus:border-emerald-500/40"
+              />
+            </div>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[10.5px] text-ink-faint">인접 반경(m)</span>
+            <select
+              value={radiusM}
+              onChange={(event) => setRadiusM(Number(event.target.value))}
+              className="rounded-lg border border-line bg-canvas/60 px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-emerald-500/40"
+            >
+              <option value={25}>25m</option>
+              <option value={30}>30m</option>
+            </select>
+          </label>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10.5px] text-ink-faint">실행 지역</span>
+            {(regions.length > 0 ? regions : []).map((region) => (
+              <button
+                key={`run-${region.code}`}
+                type="button"
+                onClick={() => toggle(runRegions, region.code, setRunRegions)}
+                className={`rounded-md border px-2 py-1 text-[11px] ${
+                  runRegions.includes(region.code)
+                    ? "border-sky-500/40 bg-sky-500/10 text-sky-300"
+                    : "border-line text-ink-faint"
+                }`}
+              >
+                {region.name}
+              </button>
+            ))}
+          </div>
+
+          <span className="ml-auto text-[10.5px] text-ink-faint">기간·평수·반경은 실행 시 적용됩니다</span>
+          <button
+            type="button"
+            onClick={() => void runPipeline()}
+            disabled={running}
+            className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-[12px] font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/25 disabled:opacity-60"
+          >
+            {running ? <Spinner /> : <span>▶</span>}
+            {running ? "실행 중" : "이 조건으로 실행"}
+          </button>
+        </div>
+
+        {runNote ? <p className="mt-3 text-[11.5px] text-ink-dim">{runNote}</p> : null}
+      </div>
+
+      <div className="panel overflow-hidden">
+        {loading ? (
+          <div className="flex items-center justify-center gap-3 py-20 text-sm text-ink-dim">
+            <Spinner /> 후보를 불러오는 중입니다
+          </div>
+        ) : error ? (
+          <div className="px-6 py-16 text-center text-sm text-rose-300">{error}</div>
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            title={candidates.length === 0 ? "아직 수집된 후보가 없습니다" : "조건에 맞는 후보가 없습니다"}
+            description={
+              candidates.length === 0
+                ? "파이프라인을 실행하면 건축인허가 수집부터 인접 농지 매칭·지도 검증까지 한 번에 처리합니다. API 키가 없으면 목업 데이터로 동작을 확인할 수 있습니다."
+                : "필터를 풀거나 대지면적·기간 조건을 넓혀 다시 실행해 보세요."
+            }
+            action={
+              candidates.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => void runPipeline()}
+                  disabled={running}
+                  className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-[12.5px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-60"
+                >
+                  {running ? <Spinner /> : "🌾"} {running ? "실행 중" : "지금 실행하기"}
+                </button>
+              ) : null
+            }
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[980px] border-collapse text-[12.5px]">
+              <thead>
+                <tr className="border-b border-line bg-white/[0.02] text-[11px] text-ink-faint">
+                  <th className="px-4 py-3 text-left font-medium">점수</th>
+                  <th className="px-3 py-3 text-left font-medium">등급</th>
+                  <th className="px-3 py-3 text-left font-medium">상호 / 주소</th>
+                  <th className="px-3 py-3 text-left font-medium">지역</th>
+                  <th className="px-3 py-3 text-right font-medium">대지</th>
+                  <th className="px-3 py-3 text-center font-medium">인접 농지</th>
+                  <th className="px-3 py-3 text-center font-medium">지도 검증</th>
+                  <th className="px-3 py-3 text-right font-medium">최근 수집</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((candidate) => (
+                  <tr
+                    key={candidate.id}
+                    onClick={() => setSelected(candidate)}
+                    className="cursor-pointer border-b border-line-soft transition-colors last:border-0 hover:bg-white/[0.03]"
+                  >
+                    <td className="px-4 py-3">
+                      <ScoreDial score={candidate.score.score} />
+                    </td>
+                    <td className="px-3 py-3">
+                      <GradeBadge grade={candidate.score.grade} />
+                    </td>
+                    <td className="max-w-[320px] px-3 py-3">
+                      <div className="truncate font-medium text-ink">{candidate.buildingName}</div>
+                      <div className="mt-0.5 truncate text-[11px] text-ink-faint">
+                        {candidate.address || `${candidate.sigunguName} ${candidate.legalDongName} ${candidate.jibun}`}
+                      </div>
+                    </td>
+                    <td className="px-3 py-3 text-ink-dim">
+                      {candidate.sigunguName}
+                      <span className="ml-1 text-[11px] text-ink-faint">{candidate.legalDongName}</span>
+                    </td>
+                    <td className="mono px-3 py-3 text-right text-ink-dim">
+                      {formatNumber(candidate.platAreaPyeong, 1)}평
+                      <div className="text-[10.5px] text-ink-faint">{formatNumber(candidate.platAreaM2)}㎡</div>
+                    </td>
+                    <td className="px-3 py-3 text-center">
+                      {candidate.farmlandStats.total > 0 ? (
+                        <span className="mono inline-flex items-center gap-1.5 rounded-md border border-line bg-canvas/40 px-2 py-0.5 text-[11px]">
+                          <span className="text-rose-300">전 {candidate.farmlandStats.jeon}</span>
+                          <span className="text-sky-300">답 {candidate.farmlandStats.dap}</span>
+                          <span className="text-violet-300">과 {candidate.farmlandStats.gwa}</span>
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-ink-faint">없음</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-center">
+                      <StatusBadge status={candidate.poi.status} />
+                    </td>
+                    <td className="mono px-3 py-3 text-right text-[11px] text-ink-faint">
+                      {candidate.lastSeenAt.slice(5, 10)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <p className="text-[11px] leading-relaxed text-ink-faint">
+        점수는 지도 장소 매칭 30 · 대지 대비 연면적 밀도 25 · 인접 전·답·과 필지 수 25 · 전(밭) 포함 20의 합산입니다.
+        후보를 누르면 인접 필지 PNU와 산출 근거를 볼 수 있습니다.
+      </p>
+
+      <CandidateDrawer candidate={selected} onClose={() => setSelected(null)} />
+    </div>
+  );
+}

@@ -1,0 +1,97 @@
+import { fetchJson, RateLimiter } from "../../http";
+import type { PoiQuery } from "../types";
+import type { PoiProviderAdapter } from "./types";
+import { buildSearchQuery, emptyResult } from "./types";
+import { decidePoiMatch } from "./name-match";
+
+interface KakaoDocument {
+  place_name: string;
+  category_name: string;
+  address_name: string;
+  road_address_name: string;
+  x: string;
+  y: string;
+  distance: string;
+}
+
+interface KakaoKeywordResponse {
+  documents?: KakaoDocument[];
+}
+
+/**
+ * 카카오 로컬 키워드 검색 어댑터.
+ * https://dapi.kakao.com/v2/local/search/keyword.json — 좌표를 주면 distance(중심점 거리)를 함께 반환한다.
+ */
+export class KakaoPoiProvider implements PoiProviderAdapter {
+  readonly provider = "kakao" as const;
+  readonly name = "카카오맵";
+  readonly live = true;
+  private readonly limiter = new RateLimiter(150);
+
+  constructor(private readonly restApiKey: string) {}
+
+  async lookup(query: PoiQuery): Promise<ReturnType<typeof emptyResult>> {
+    const checkedAt = new Date().toISOString();
+    await this.limiter.wait();
+
+    const params = new URLSearchParams({
+      query: buildSearchQuery(query),
+      size: "5",
+      sort: "distance",
+    });
+    if (query.lat !== null && query.lng !== null) {
+      params.set("x", String(query.lng));
+      params.set("y", String(query.lat));
+      params.set("radius", "500");
+    }
+
+    try {
+      const data = await fetchJson<KakaoKeywordResponse>(
+        `https://dapi.kakao.com/v2/local/search/keyword.json?${params.toString()}`,
+        { headers: { Authorization: `KakaoAK ${this.restApiKey}` } },
+        { timeoutMs: 7000, retries: 1 },
+      );
+
+      const documents = data.documents ?? [];
+      let best: { doc: KakaoDocument; distance: number | null; similarity: number; reason: string } | null = null;
+
+      for (const doc of documents) {
+        const distance = doc.distance ? Number(doc.distance) : null;
+        const decision = decidePoiMatch({
+          queryName: query.buildingName || `${query.legalDongName} ${query.jibun}`,
+          placeName: doc.place_name,
+          placeAddress: doc.road_address_name || doc.address_name,
+          distanceM: distance,
+          legalDongName: query.legalDongName,
+          jibun: query.jibun,
+        });
+        if (decision.matched && (!best || decision.similarity > best.similarity)) {
+          best = { doc, distance, similarity: decision.similarity, reason: decision.reason };
+        }
+      }
+
+      if (!best) {
+        return emptyResult("kakao", "manual_needed", `검색 결과 ${documents.length}건, 일치 장소 없음`, checkedAt);
+      }
+
+      return {
+        provider: "kakao",
+        status: "verified",
+        matchedName: best.doc.place_name,
+        category: best.doc.category_name || null,
+        address: best.doc.road_address_name || best.doc.address_name || null,
+        distanceM: best.distance !== null ? Math.round(best.distance * 10) / 10 : null,
+        nameSimilarity: Math.round(best.similarity * 100) / 100,
+        message: best.reason,
+        checkedAt,
+      };
+    } catch (error) {
+      return emptyResult(
+        "kakao",
+        "api_error",
+        error instanceof Error ? error.message : "카카오맵 호출 실패",
+        checkedAt,
+      );
+    }
+  }
+}
