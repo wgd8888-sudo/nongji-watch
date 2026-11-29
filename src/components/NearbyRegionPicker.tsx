@@ -34,6 +34,8 @@ interface Props {
   recommendedMax?: number;
   /** 선택된 지역 이름을 화면에서 쓰기 위해 알려준다 */
   onRegionsKnown?: (regions: { code: string; name: string; sido: string }[]) => void;
+  /** 위치를 쓰지 못할 때 보여줄 기본 지역 (진천·음성) */
+  defaultRegions?: { code: string; name: string; sido?: string }[];
   compact?: boolean;
 }
 
@@ -55,6 +57,7 @@ export function NearbyRegionPicker({
   onChange,
   recommendedMax = 3,
   onRegionsKnown,
+  defaultRegions = [],
   compact = false,
 }: Props) {
   const [loading, setLoading] = useState(false);
@@ -76,6 +79,34 @@ export function NearbyRegionPicker({
     }
   }, [result, onRegionsKnown]);
 
+  /** 좌표로 현재·인근 시군구를 조회한다 (위치 권한 성공 시점과 좌표 딥링크에서 함께 사용). */
+  const lookup = useCallback(
+    async (lat: number, lng: number, options: { autoSelect?: boolean } = {}) => {
+      setCoords({ lat, lng });
+      try {
+        const response = await fetch(`/api/regions/nearby?lat=${lat.toFixed(5)}&lng=${lng.toFixed(5)}`, {
+          cache: "no-store",
+        });
+        const data = (await response.json()) as NearbyResponse;
+        setResult(data);
+        if (data.current) {
+          // 현재 시군구는 기본으로 켜 두고(기존 선택은 유지), 인근은 사용자가 고른다.
+          if (!selected.includes(data.current.code)) onChange([...selected, data.current.code]);
+          setError(
+            data.source === "approx"
+              ? "현재 시군구를 카카오 지역 조회로 확정하지 못해 가장 가까운 시군구로 추정했습니다."
+              : null,
+          );
+        } else {
+          setError(data.message ?? data.error ?? "현재 위치의 시군구를 확인하지 못했습니다.");
+        }
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "인근 시군구 조회에 실패했습니다.");
+      }
+    },
+    [onChange, selected],
+  );
+
   const locate = useCallback(() => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
       setError("이 브라우저에서는 위치 정보를 지원하지 않습니다. 아래 지역 칩으로 직접 선택하세요.");
@@ -85,32 +116,8 @@ export function NearbyRegionPicker({
     setError(null);
     navigator.geolocation.getCurrentPosition(
       async (position) => {
-        const { latitude, longitude } = position.coords;
-        setCoords({ lat: latitude, lng: longitude });
-        try {
-          const response = await fetch(
-            `/api/regions/nearby?lat=${latitude.toFixed(5)}&lng=${longitude.toFixed(5)}`,
-            { cache: "no-store" },
-          );
-          const data = (await response.json()) as NearbyResponse;
-          setResult(data);
-          if (data.current) {
-            // 현재 시군구는 기본으로 켜 두고, 인근은 사용자가 고른다.
-            // 현재 시군구는 선택에 더한다(기존 선택을 지우지 않는다).
-            if (!selected.includes(data.current.code)) onChange([...selected, data.current.code]);
-            setError(
-              data.source === "approx"
-                ? "현재 시군구를 카카오 지역 조회로 확정하지 못해 가장 가까운 시군구로 추정했습니다."
-                : null,
-            );
-          } else {
-            setError(data.message ?? data.error ?? "현재 위치의 시군구를 확인하지 못했습니다.");
-          }
-        } catch (caught) {
-          setError(caught instanceof Error ? caught.message : "인근 시군구 조회에 실패했습니다.");
-        } finally {
-          setLoading(false);
-        }
+        await lookup(position.coords.latitude, position.coords.longitude);
+        setLoading(false);
       },
       (geoError) => {
         setLoading(false);
@@ -118,7 +125,20 @@ export function NearbyRegionPicker({
       },
       { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
     );
-  }, [onChange, selected]);
+  }, [lookup]);
+
+  // `?lat=&lng=`로 좌표를 넘기면 위치 권한 없이 그 좌표로 조회한다(지역 딥링크·확인용).
+  const deepLinked = useRef(false);
+  useEffect(() => {
+    if (deepLinked.current || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const lat = Number(params.get("lat"));
+    const lng = Number(params.get("lng"));
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return;
+    deepLinked.current = true;
+    setLoading(true);
+    void lookup(lat, lng).finally(() => setLoading(false));
+  }, [lookup]);
 
   const toggle = (code: string) => {
     onChange(selected.includes(code) ? selected.filter((value) => value !== code) : [...selected, code]);
@@ -129,6 +149,7 @@ export function NearbyRegionPicker({
     ...(result?.nearby ?? []).map((item) => ({ ...item, isCurrent: false })),
   ];
 
+  const fallbackChips = result?.fallback?.length ? result.fallback : defaultRegions;
   const overRecommended = selected.length > recommendedMax;
 
   return (
@@ -173,10 +194,10 @@ export function NearbyRegionPicker({
         </div>
       ) : null}
 
-      {result?.fallback && !result.current ? (
+      {chips.length === 0 && fallbackChips.length > 0 ? (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <span className="text-[10.5px] text-ink-faint">기본 지역</span>
-          {result.fallback.map((region) => (
+          {fallbackChips.map((region) => (
             <button
               key={region.code}
               type="button"

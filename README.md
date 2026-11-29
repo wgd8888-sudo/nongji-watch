@@ -44,6 +44,9 @@ GET /api/regions/nearby?lat=36.939&lng=127.690
 
 # 시군구 코드 → 파이프라인이 순회할 법정동 목록 (읽기 전용, 진단용)
 GET /api/regions/lawdongs?code=43745
+
+# 대시보드에서 특정 좌표로 인근 시군구를 보려면 좌표를 붙여 연다 (위치 권한 불필요)
+https://nongji-check.vercel.app/?lat=36.939&lng=127.690
 ```
 
 - 전국 시군구 269곳(기초자치단체 + 일반구)의 5자리 코드·이름·중심 좌표를 `src/lib/config/sigungu-coords.ts`에 담았습니다.

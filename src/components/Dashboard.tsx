@@ -262,6 +262,7 @@ export function Dashboard() {
             selected={runRegions}
             onChange={handleNearbyChange}
             onRegionsKnown={handleRegionsKnown}
+            defaultRegions={regions.map((region) => ({ code: region.code, name: region.name, sido: region.sido }))}
             recommendedMax={RECOMMENDED_MAX_REGIONS}
           />
         </div>

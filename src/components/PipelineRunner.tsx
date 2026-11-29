@@ -214,6 +214,11 @@ export function PipelineRunner() {
                     compact
                     selected={regionCodes}
                     onChange={setRegionCodes}
+                    defaultRegions={config?.regions.map((region) => ({
+                      code: region.code,
+                      name: region.name,
+                      sido: region.sido,
+                    }))}
                     onRegionsKnown={(list) =>
                       setExtraRegions((prev) => {
                         const next = [...prev];
