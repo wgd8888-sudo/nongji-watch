@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressMatches, decidePoiMatch } from "../adapters/poi/name-match";
+import { addressMatches, decidePoiMatch, pickMatchingAddress } from "../adapters/poi/name-match";
 
 describe("POI 주소·상호 매칭", () => {
   it("지번은 숫자 경계까지 맞아야 한다", () => {
@@ -34,5 +34,22 @@ describe("POI 주소·상호 매칭", () => {
       queryHasName: true,
     });
     expect(decision.matched).toBe(false);
+  });
+});
+
+describe("주소 후보 선택", () => {
+  it("도로명 주소보다 지번이 일치하는 주소를 고른다", () => {
+    const picked = pickMatchingAddress(
+      ["충북 진천군 덕산읍 용몽로 79", "충북 진천군 덕산읍 용몽리 379"],
+      "용몽리",
+      "379",
+    );
+    expect(picked).toBe("충북 진천군 덕산읍 용몽리 379");
+  });
+
+  it("일치하는 주소가 없으면 첫 주소를 쓴다", () => {
+    expect(pickMatchingAddress([null, "충북 진천군 덕산읍 용몽로 79"], "용몽리", "379")).toBe(
+      "충북 진천군 덕산읍 용몽로 79",
+    );
   });
 });

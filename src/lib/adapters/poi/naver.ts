@@ -2,7 +2,7 @@ import { fetchJson, RateLimiter } from "../../http";
 import type { PoiQuery } from "../types";
 import type { PoiProviderAdapter } from "./types";
 import { buildSearchQuery, emptyResult } from "./types";
-import { decidePoiMatch } from "./name-match";
+import { decidePoiMatch, pickMatchingAddress } from "./name-match";
 import { haversineMeters } from "../../geo";
 
 export type NaverMode = "hub" | "legacy";
@@ -130,7 +130,11 @@ export class NaverPoiProvider implements PoiProviderAdapter {
         const decision = decidePoiMatch({
           queryName: query.buildingName || `${query.legalDongName} ${query.jibun}`,
           placeName: name,
-          placeAddress: item.address || item.roadAddress,
+          placeAddress: pickMatchingAddress(
+            [item.address, item.roadAddress],
+            query.legalDongName,
+            query.jibun,
+          ),
           distanceM: distance,
           legalDongName: query.legalDongName,
           jibun: query.jibun,

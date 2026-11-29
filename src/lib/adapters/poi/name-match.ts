@@ -64,6 +64,17 @@ export interface PoiMatchDecision {
   reason: string;
 }
 
+/** 주소 후보(지번/도로명) 중 지번이 일치하는 주소를 고른다. */
+export function pickMatchingAddress(
+  addresses: (string | null | undefined)[],
+  legalDongName: string | null | undefined,
+  jibun: string | null | undefined,
+): string | null {
+  const list = addresses.filter((address): address is string => Boolean(address && address.trim()));
+  if (list.length === 0) return null;
+  return list.find((address) => addressMatches(address, legalDongName, jibun)) ?? list[0];
+}
+
 /** 이름 유사도 + 주소/거리 기준으로 실영업 장소 매칭 여부를 판정 */
 export function decidePoiMatch(params: {
   queryName: string;

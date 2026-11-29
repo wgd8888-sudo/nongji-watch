@@ -2,7 +2,7 @@ import { fetchJson, RateLimiter } from "../../http";
 import type { PoiQuery } from "../types";
 import type { PoiProviderAdapter } from "./types";
 import { buildSearchQuery, emptyResult } from "./types";
-import { decidePoiMatch } from "./name-match";
+import { decidePoiMatch, pickMatchingAddress } from "./name-match";
 
 interface KakaoDocument {
   place_name: string;
@@ -63,7 +63,11 @@ export class KakaoPoiProvider implements PoiProviderAdapter {
         const decision = decidePoiMatch({
           queryName: query.buildingName || `${query.legalDongName} ${query.jibun}`,
           placeName: doc.place_name,
-          placeAddress: doc.road_address_name || doc.address_name,
+          placeAddress: pickMatchingAddress(
+            [doc.address_name, doc.road_address_name],
+            query.legalDongName,
+            query.jibun,
+          ),
           distanceM: distance,
           legalDongName: query.legalDongName,
           jibun: query.jibun,
