@@ -199,6 +199,8 @@ export async function resolveLegalDongsAsync(
     fetcher?: (url: string) => Promise<string>;
     /** 시군구 이름 검색어로 쓸 값 (예: "충청북도 증평군"). 없으면 코드만으로 조회하지 않는다. */
     searchName?: string;
+    /** 시도 이름 — 세종처럼 시군구 이름이 시도와 겹칠 때 마지막 시도로 다시 시도한다. */
+    sido?: string;
     /** 캐시 무시 */
     noCache?: boolean;
   } = {},
@@ -232,7 +234,11 @@ export async function resolveLegalDongsAsync(
   // "충청북도 증평군"으로 먼저, 원천 표기가 달라 결과가 없으면 "증평군"으로 한 번 더 시도한다.
   const searchName = (options.searchName ?? "").trim();
   const names = Array.from(
-    new Set([searchName, searchName.split(/\s+/).pop() ?? ""].map((name) => name.trim()).filter(Boolean)),
+    new Set(
+      [searchName, searchName.split(/\s+/).pop() ?? "", options.sido ?? ""]
+        .map((name) => name.trim())
+        .filter(Boolean),
+    ),
   );
 
   if (names.length === 0) {

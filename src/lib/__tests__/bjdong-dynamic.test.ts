@@ -134,6 +134,30 @@ describe("법정동 동적 조회 (공공데이터포털 StanReginCd)", () => {
     expect(seen).toContain("증평군");
   });
 
+  it("시군구 이름이 시도와 겹치는 곳(세종)은 시도 이름으로 다시 시도한다", async () => {
+    const seen: string[] = [];
+    const fetcher = async (url: string) => {
+      const name = decodeURIComponent(/locatadd_nm=([^&]*)/.exec(url)?.[1] ?? "").replace(/\+/g, " ");
+      seen.push(name);
+      if (name !== "세종특별자치시") return stanPayload([]);
+      return stanPayload([
+        { region_cd: "3611010100", locatadd_nm: "세종특별자치시 반곡동" },
+        { region_cd: "3611031000", locatadd_nm: "세종특별자치시 조치원읍" },
+        { region_cd: "3611031021", locatadd_nm: "세종특별자치시 조치원읍 원동" },
+      ]);
+    };
+    const result = await resolveLegalDongsAsync("36110", {
+      apiKey: "test-key",
+      searchName: "세종특별자치시 세종시",
+      sido: "세종특별자치시",
+      fetcher,
+    });
+    expect(result.source).toBe("publicdata");
+    expect(result.dongs.map((dong) => dong.name)).toEqual(["반곡동", "조치원읍", "원동"]);
+    expect(result.dongs.find((dong) => dong.code === "31021")?.parent).toBe("조치원읍");
+    expect(seen).toContain("세종특별자치시");
+  });
+
   it("이름을 모르면 동적 조회를 시도하지 않고 추정으로 둔다", async () => {
     let calls = 0;
     const result = await resolveLegalDongsAsync("43745", {

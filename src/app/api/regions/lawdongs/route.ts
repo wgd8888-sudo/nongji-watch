@@ -27,6 +27,7 @@ export async function GET(request: Request) {
   const resolution = await resolveLegalDongsAsync(code, {
     apiKey: process.env.DATA_GO_KR_API_KEY,
     searchName: [region.sido, region.name].filter(Boolean).join(" "),
+    sido: region.sido,
   });
 
   return NextResponse.json({

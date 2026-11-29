@@ -260,6 +260,7 @@ export class DataGoKrBuildingSource implements BuildingSource {
       const { dongs, estimated, source, note } = await resolveLegalDongsAsync(region.sigunguCd, {
         apiKey: this.apiKey,
         searchName: [region.sido, region.name].filter(Boolean).join(" "),
+        sido: region.sido,
       });
       if (estimated) {
         messages.push(`${region.name}: ${note ?? "읍·면·동 코드 목록이 없어 표준 코드 슬롯으로 조회"}`);
