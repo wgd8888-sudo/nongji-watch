@@ -7,6 +7,7 @@ const statusStyles: Record<DataStatus, string> = {
   mock: "bg-amber-500/10 text-amber-300 border-amber-500/30",
   manual_needed: "bg-sky-500/10 text-sky-300 border-sky-500/30",
   api_error: "bg-rose-500/10 text-rose-300 border-rose-500/30",
+  unconfigured: "bg-slate-500/10 text-slate-300 border-slate-500/30",
 };
 
 export function StatusBadge({ status, label }: { status: DataStatus; label?: string }) {
@@ -98,6 +99,21 @@ export function Progress({ value, max, color }: { value: number; max: number; co
     <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
       <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, backgroundColor: bg }} />
     </div>
+  );
+}
+
+export function LandStatusNote({ landStatus, className = "" }: { landStatus?: DataStatus; className?: string }) {
+  if (landStatus === "verified") return null;
+  const text =
+    landStatus === "api_error"
+      ? "인접 농지(연속지적도): 조회 실패 — 수동 확인 필요"
+      : landStatus === "mock"
+        ? "인접 농지(연속지적도): 테스트 목업 값 (실제 필지 아님)"
+        : "인접 농지(연속지적도): 브이월드 키 미연동으로 미조회 (건축인허가·카카오 실영업은 100% 실데이터)";
+  return (
+    <p className={`text-[11px] leading-relaxed text-ink-faint ${className}`}>
+      {text}
+    </p>
   );
 }
 

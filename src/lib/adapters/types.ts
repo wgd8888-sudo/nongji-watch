@@ -1,5 +1,6 @@
 import type { DataStatus, FarmlandParcel, Region } from "../types";
 import type { DateRange } from "../date-range";
+import type { CachedDong } from "../store/region-sync";
 
 export interface AdapterLogger {
   (message: string): void;
@@ -8,8 +9,14 @@ export interface AdapterLogger {
 export interface CollectContext {
   regions: Region[];
   range: DateRange;
-  forceMock: boolean;
+  /** 테스트에서만 true (목업 어댑터 사용 표시) */
+  allowMock?: boolean;
   log: AdapterLogger;
+  /**
+   * 시군구별 법정동코드 캐시. 시군구 실행 이력(Firestore)에 저장된 값을 넘기면
+   * StanReginCd 를 다시 호출하지 않고, 어댑터가 새로 조회한 목록을 여기에 채워 저장할 수 있게 한다.
+   */
+  dongCache?: Record<string, { dongs: CachedDong[]; source: string; note?: string }>;
 }
 
 export interface BuildingCollectResult {

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Candidate, Region, RunSummary } from "@/lib/types";
+import type { Candidate, DataMode, DataStatus, Region, RunSummary } from "@/lib/types";
 import { CandidateDrawer } from "./CandidateDrawer";
 import { NearbyRegionPicker } from "./NearbyRegionPicker";
 import { EmptyState, GradeBadge, ScoreDial, Spinner, StatCard, StatusBadge } from "./ui";
@@ -25,7 +25,8 @@ interface CandidatesResponse {
 
 interface ConfigResponse {
   regions: Region[];
-  dataMode: "live" | "mock" | "mixed";
+  dataMode: DataMode;
+  landStatus?: "live" | "unconfigured";
 }
 
 const DEFAULT_REGION_CODES = ["43750", "43770"];
@@ -46,6 +47,7 @@ export function Dashboard() {
   const [running, setRunning] = useState(false);
   const [runNote, setRunNote] = useState<string | null>(null);
   const [regions, setRegions] = useState<Region[]>([]);
+  const [landUnconfigured, setLandUnconfigured] = useState(false);
 
   const [regionFilter, setRegionFilter] = useState<string[]>([]);
   const [gradeFilter, setGradeFilter] = useState<string[]>([]);
@@ -81,6 +83,7 @@ export function Dashboard() {
     fetch("/api/config")
       .then((r) => r.json())
       .then((data: ConfigResponse) => {
+        setLandUnconfigured(data.landStatus === "unconfigured");
         if (Array.isArray(data.regions) && data.regions.length > 0) {
           setRegions(data.regions);
           const active = data.regions.filter((r) => r.active).map((r) => r.code);
@@ -112,11 +115,31 @@ export function Dashboard() {
       const data = (await response.json()) as { ok: boolean; summary?: RunSummary; error?: string };
       if (!response.ok || !data.ok || !data.summary) throw new Error(data.error ?? "파이프라인 실행 실패");
       const summary = data.summary;
-      setRunNote(
-        `실행 완료 · 후보 ${summary.candidates.length}건 · 신규 ${summary.counts.inserted}건 / 갱신 ${summary.counts.updated}건 · ${(
-          summary.durationMs / 1000
-        ).toFixed(1)}초`,
-      );
+      const notes: string[] = [];
+      if (summary.executedRegions.length > 0) {
+        notes.push(
+          `실행 완료 · 후보 ${summary.candidates.length}건 · 신규 ${summary.counts.inserted}건 / 갱신 ${summary.counts.updated}건 · ${(
+            summary.durationMs / 1000
+          ).toFixed(1)}초`,
+        );
+      }
+      if (summary.cachedRegions.length > 0) {
+        const names = summary.cachedRegions.map((region) => region.regionName).join("·");
+        const next = summary.nextSyncAt ? formatDateTime(summary.nextSyncAt) : null;
+        notes.push(
+          `${names}은(는) 최근 ${summary.regionSync.ttlHours}시간 내 수집 완료되어 외부 API 호출 없이 기존 실데이터를 표시합니다${
+            next ? ` (다음 갱신 가능: ${next})` : ""
+          }.`,
+        );
+      }
+      if (summary.skippedRegions.length > 0) {
+        notes.push(
+          summary.skippedRegions
+            .map((region) => `${region.regionName}: ${region.message}`)
+            .join(" · "),
+        );
+      }
+      setRunNote(notes.join(" "));
       await load();
     } catch (err) {
       setRunNote(err instanceof Error ? err.message : "파이프라인 실행 실패");
@@ -166,7 +189,9 @@ export function Dashboard() {
     return candidates.reduce((latest, c) => (c.lastSeenAt > latest ? c.lastSeenAt : latest), candidates[0].lastSeenAt);
   }, [candidates]);
 
-  const hasMock = candidates.some((c) => c.sourceStatus === "mock" || c.poi.status === "mock");
+  /** 후보별 인접 농지 조회 상태 (상태 필드가 없는 옛 문서는 미연동으로 본다) */
+  const candidateLandStatus = (candidate: Candidate): DataStatus => candidate.landStatus ?? "unconfigured";
+  const anyLandUnconfigured = landUnconfigured || candidates.some((candidate) => candidateLandStatus(candidate) !== "verified");
 
   // 지역 칩: 설정 목록 + 이미 수집된 후보의 시군구 + 위치 조회로 확인된 시군구를 합친다.
   const regionOptions = useMemo<RegionOption[]>(() => {
@@ -239,20 +264,30 @@ export function Dashboard() {
         </div>
       </div>
 
-      {hasMock ? (
-        <div className="panel flex items-start gap-3 border-amber-500/25 bg-amber-500/[0.04] px-4 py-3">
-          <span className="mt-0.5 text-amber-300">⚠</span>
-          <p className="text-[12px] leading-relaxed text-amber-200/80">
-            현재 후보에 <b className="text-amber-200">목업 데이터</b>가 포함되어 있습니다. 실제 신고 자료로 사용하기 전에
-            파이프라인 페이지에서 외부 API 키를 설정하고 다시 실행하세요.
-          </p>
+      {anyLandUnconfigured ? (
+        <div className="panel flex items-start gap-3 border-sky-500/25 bg-sky-500/[0.04] px-4 py-3">
+          <span className="mt-0.5 text-sky-300">ⓘ</span>
+          <div className="text-[12px] leading-relaxed text-sky-200/80">
+            <p>
+              <b className="text-sky-200">인접 농지(연속지적도): 브이월드 키 미연동으로 미조회</b> — 가짜 필지를 만들지
+              않고 비워 두었습니다. 건축인허가·카카오 실영업은 100% 실데이터입니다.
+            </p>
+            <p className="mt-1 text-sky-200/60">
+              미조회 후보는 인접 농지 항목이 0점으로 계산되어 순위가 실제보다 낮게 나올 수 있습니다.
+            </p>
+          </div>
         </div>
       ) : null}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="후보" value={`${filtered.length}건`} hint={`전체 ${candidates.length}건`} accent="brand" />
         <StatCard label="우선 확인" value={`${stats.high}건`} hint={`평균 ${stats.avg}점`} accent="danger" />
-        <StatCard label="인접 농지 보유" value={`${stats.withFarm}건`} hint="반경 내 전·답·과" accent="amber" />
+        <StatCard
+          label="인접 농지 보유"
+          value={`${stats.withFarm}건`}
+          hint={landUnconfigured ? "연속지적도 미연동 — 미조회" : "반경 내 전·답·과"}
+          accent="amber"
+        />
         <StatCard label="지도 검증 완료" value={`${stats.verified}건`} hint="POI 실영업 매칭" />
       </div>
 
@@ -449,7 +484,7 @@ export function Dashboard() {
             title={candidates.length === 0 ? "아직 수집된 후보가 없습니다" : "조건에 맞는 후보가 없습니다"}
             description={
               candidates.length === 0
-                ? "파이프라인을 실행하면 건축인허가 수집부터 인접 농지 매칭·지도 검증까지 한 번에 처리합니다. API 키가 없으면 목업 데이터로 동작을 확인할 수 있습니다."
+                ? "파이프라인을 실행하면 건축인허가 수집부터 인접 농지 매칭·지도 검증까지 한 번에 처리합니다. 연동되지 않은 출처는 가짜 데이터 없이 미조회로 표시됩니다."
                 : "필터를 풀거나 대지면적·기간 조건을 넓혀 다시 실행해 보세요."
             }
             action={
@@ -539,7 +574,11 @@ export function Dashboard() {
                       <div className="text-[10.5px] text-ink-faint">{formatNumber(candidate.platAreaM2)}㎡</div>
                     </td>
                     <td className="px-3 py-3 text-center">
-                      {candidate.farmlandStats.total > 0 ? (
+                      {candidateLandStatus(candidate) !== "verified" ? (
+                        <span className="text-[11px] text-ink-faint" title="연속지적도 키 미연동으로 조회하지 않음">
+                          미조회
+                        </span>
+                      ) : candidate.farmlandStats.total > 0 ? (
                         <span className="mono inline-flex items-center gap-1.5 rounded-md border border-line bg-canvas/40 px-2 py-0.5 text-[11px]">
                           <span className="text-rose-300">전 {candidate.farmlandStats.jeon}</span>
                           <span className="text-sky-300">답 {candidate.farmlandStats.dap}</span>
@@ -565,7 +604,7 @@ export function Dashboard() {
 
       <p className="text-[11px] leading-relaxed text-ink-faint">
         점수는 지도 장소 매칭 30 · 대지 대비 연면적 밀도 25 · 인접 전·답·과 필지 수 25 · 전(밭) 포함 20의 합산입니다.
-        후보를 누르면 인접 필지 PNU와 산출 근거를 볼 수 있습니다.
+        연속지적도 미연동 시 인접 농지 항목은 0점 처리됩니다. 후보를 누르면 인접 필지 PNU와 산출 근거를 볼 수 있습니다.
       </p>
 
       <CandidateDrawer candidate={selected} onClose={() => setSelected(null)} />

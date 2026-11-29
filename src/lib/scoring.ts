@@ -1,4 +1,4 @@
-import type { FarmlandParcel, PoiSummary, ScoreFactor, ScoreResult } from "./types";
+import type { DataStatus, FarmlandParcel, PoiSummary, ScoreFactor, ScoreResult } from "./types";
 import { normalizeJimok } from "./filter";
 
 export interface ScoreInput {
@@ -6,6 +6,8 @@ export interface ScoreInput {
   platAreaM2: number;
   totalFloorAreaM2: number;
   farmlands: Pick<FarmlandParcel, "jimok" | "distanceM">[];
+  /** 인접 농지 조회 상태 — 미연동(unconfigured)이면 점수 산출 근거에 그렇게 표시한다. */
+  landStatus?: DataStatus;
 }
 
 const MAX = {
@@ -77,6 +79,13 @@ export function scoreCandidate(input: ScoreInput): ScoreResult {
   const rice = riceFieldPoints(farmlands.map((f) => f.jimok));
 
   const nearest = total > 0 ? Math.min(...farmlands.map((f) => f.distanceM)) : null;
+  const landUnqueried = input.landStatus === "unconfigured" || input.landStatus === "api_error";
+  const landLabel =
+    input.landStatus === "unconfigured"
+      ? "연속지적도 키 미연동으로 미조회"
+      : input.landStatus === "api_error"
+        ? "연속지적도 조회 실패로 미확인"
+        : null;
 
   const factors: ScoreFactor[] = [
     {
@@ -101,8 +110,9 @@ export function scoreCandidate(input: ScoreInput): ScoreResult {
       label: "인접 농지 필지 수",
       points: countPts,
       maxPoints: MAX.farmlandCount,
-      detail:
-        total > 0
+      detail: landUnqueried
+        ? `${landLabel} — 0점 처리 (확인 전이므로 낮게 잡음)`
+        : total > 0
           ? `전·답·과 ${total}필지 (최근접 ${nearest !== null ? `${nearest}m` : "-"})`
           : `반경 내 전·답·과 필지 없음`,
     },
@@ -111,7 +121,11 @@ export function scoreCandidate(input: ScoreInput): ScoreResult {
       label: "전(밭) 포함 가중",
       points: rice.points,
       maxPoints: MAX.riceField,
-      detail: rice.best ? `인접 지목: ${rice.types.join("·")}` : "인접 지목 없음",
+      detail: landUnqueried
+        ? `${landLabel} — 0점 처리`
+        : rice.best
+          ? `인접 지목: ${rice.types.join("·")}`
+          : "인접 지목 없음",
     },
   ];
 

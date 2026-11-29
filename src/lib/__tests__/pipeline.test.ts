@@ -6,7 +6,9 @@ import { randomUUID } from "node:crypto";
 import { runPipeline } from "../pipeline/runner";
 import { createAdapters } from "../adapters";
 import { LocalJsonStore } from "../store/local";
+import { MemoryRegionSyncStore } from "../store/region-sync-local";
 import { M2_PER_PYEONG } from "../constants";
+import type { PipelineOptions } from "../types";
 
 const tmpFiles: string[] = [];
 
@@ -22,15 +24,28 @@ afterEach(async () => {
   }
 });
 
-describe("파이프라인 (목업 모드)", () => {
-  it("수집→필터→공간→POI→스코어→저장 6단계를 모두 기록한다", async () => {
-    const store = new LocalJsonStore(tempPath());
-    const summary = await runPipeline(
-      { baseDate: "2026-11-29", months: 18, forceMock: true },
-      { adapters: createAdapters({ forceMock: true }), store },
-    );
+/**
+ * 목업 어댑터는 단위 테스트에서만 쓴다.
+ * 시군구 캐시는 TTL 0(항상 만료)인 메모리 저장소로 두어 매 실행이 실제로 돌게 한다.
+ */
+function runMock(overrides: Partial<PipelineOptions> = {}, store = new LocalJsonStore(tempPath())) {
+  return runPipeline(
+    { baseDate: "2026-11-29", months: 18, ...overrides },
+    {
+      adapters: createAdapters({ allowMock: true }),
+      store,
+      regionSync: new MemoryRegionSyncStore(0, 0),
+      allowMock: true,
+    },
+  );
+}
+
+describe("파이프라인 (목업 모드 · 테스트 전용)", () => {
+  it("캐시 확인→수집→필터→공간→POI→스코어→저장 단계를 모두 기록한다", async () => {
+    const summary = await runMock();
 
     expect(summary.stages.map((s) => s.stage)).toEqual([
+      "cache",
       "collect",
       "filter",
       "spatial",
@@ -43,14 +58,11 @@ describe("파이프라인 (목업 모드)", () => {
     expect(summary.dataMode).toBe("mock");
     expect(summary.counts.collected).toBe(14); // 18개월 밖 2건 제외
     expect(summary.counts.filtered).toBe(11);
+    expect(summary.executedRegions.map((r) => r.sigunguCd).sort()).toEqual(["43750", "43770"]);
   });
 
   it("대지면적 범위를 벗어난 건과 근생이 아닌 건을 제외한다", async () => {
-    const store = new LocalJsonStore(tempPath());
-    const summary = await runPipeline(
-      { baseDate: "2026-11-29", forceMock: true, minPlatAreaM2: 99, maxPlatAreaM2: 661 },
-      { adapters: createAdapters({ forceMock: true }), store },
-    );
+    const summary = await runMock({ minPlatAreaM2: 99, maxPlatAreaM2: 661 });
 
     for (const candidate of summary.candidates) {
       expect(candidate.platAreaM2).toBeGreaterThanOrEqual(99);
@@ -62,11 +74,7 @@ describe("파이프라인 (목업 모드)", () => {
   });
 
   it("인접 농지에서 자기 필지(PNU)를 제외하고 반경을 지킨다", async () => {
-    const store = new LocalJsonStore(tempPath());
-    const summary = await runPipeline(
-      { baseDate: "2026-11-29", forceMock: true, radiusM: 25 },
-      { adapters: createAdapters({ forceMock: true }), store },
-    );
+    const summary = await runMock({ radiusM: 25 });
 
     const withFarmland = summary.candidates.filter((c) => c.farmlands.length > 0);
     expect(withFarmland.length).toBeGreaterThan(0);
@@ -76,6 +84,8 @@ describe("파이프라인 (목업 모드)", () => {
         expect(parcel.pnu).not.toBe(candidate.pnu);
         expect(parcel.distanceM).toBeLessThanOrEqual(25);
         expect(["전", "답", "과"]).toContain(parcel.jimok);
+        // 목업 필지는 테스트 어댑터에서만 나온다 (운영 경로에서는 생성되지 않음)
+        expect(parcel.sourceStatus).toBe("mock");
       }
       const counts = candidate.farmlandStats;
       expect(counts.total).toBe(candidate.farmlands.length);
@@ -86,11 +96,9 @@ describe("파이프라인 (목업 모드)", () => {
   it("두 번 실행해도 후보가 중복 저장되지 않는다 (UPSERT)", async () => {
     const file = tempPath();
     const store = new LocalJsonStore(file);
-    const adapters = createAdapters({ forceMock: true });
-    const options = { baseDate: "2026-11-29", forceMock: true };
 
-    const first = await runPipeline(options, { adapters, store });
-    const second = await runPipeline(options, { adapters, store });
+    const first = await runMock({}, store);
+    const second = await runMock({}, store);
 
     expect(second.counts.inserted).toBe(0);
     expect(second.counts.updated).toBe(first.candidates.length);
@@ -101,21 +109,13 @@ describe("파이프라인 (목업 모드)", () => {
   });
 
   it("후보는 점수 내림차순으로 정렬된다", async () => {
-    const store = new LocalJsonStore(tempPath());
-    const summary = await runPipeline(
-      { baseDate: "2026-11-29", forceMock: true },
-      { adapters: createAdapters({ forceMock: true }), store },
-    );
+    const summary = await runMock();
     const scores = summary.candidates.map((c) => c.score.score);
     expect([...scores].sort((a, b) => b - a)).toEqual(scores);
   });
 
   it("평수 파라미터를 조정하면 대상이 바뀐다", async () => {
-    const store = new LocalJsonStore(tempPath());
-    const summary = await runPipeline(
-      { baseDate: "2026-11-29", forceMock: true, minPlatAreaM2: 99, maxPlatAreaM2: Math.round(50 * M2_PER_PYEONG) },
-      { adapters: createAdapters({ forceMock: true }), store },
-    );
+    const summary = await runMock({ minPlatAreaM2: 99, maxPlatAreaM2: Math.round(50 * M2_PER_PYEONG) });
     expect(summary.candidates.length).toBeLessThan(11);
     expect(summary.candidates.every((c) => c.platAreaM2 <= 166)).toBe(true);
     expect(summary.candidates.some((c) => c.platAreaM2 > 166)).toBe(false);

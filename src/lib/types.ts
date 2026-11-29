@@ -5,8 +5,21 @@
  *       필지(PNU) 기준 인접 농지 1:N 매칭 → 지도 POI 실영업 검증 → 스코어링 → UPSERT 저장
  */
 
-/** 외부 데이터/검증 상태 플래그 */
-export type DataStatus = "verified" | "mock" | "manual_needed" | "api_error";
+/**
+ * 외부 데이터/검증 상태 플래그
+ * - unconfigured: 외부 키 미연동으로 조회하지 않음 (가짜 데이터를 만들지 않은 상태)
+ * - mock: 단위 테스트에서만 쓰는 목업 (운영 경로에서는 생성되지 않는다)
+ */
+export type DataStatus = "verified" | "mock" | "manual_needed" | "api_error" | "unconfigured";
+
+/**
+ * 데이터 모드 요약
+ * - live: 건축인허가·연속지적도·지도 POI 모두 실데이터
+ * - mixed: 일부만 연동 (미연동 항목은 비워 두고 화면에 표시)
+ * - unconfigured: 실데이터 출처가 하나도 연동되지 않음
+ * - mock: 테스트용 목업 실행
+ */
+export type DataMode = "live" | "mixed" | "unconfigured" | "mock";
 
 /** 지도(POI) 검증 제공자 */
 export type PoiProvider = "naver" | "kakao" | "google" | "mock";
@@ -111,6 +124,8 @@ export interface PoiSummary {
   primaryCategory: string | null;
   providers: PoiProviderResult[];
   checkedAt: string;
+  /** 종합 메시지 (미연동·일부 실패 등) */
+  message?: string | null;
 }
 
 /** 스코어 산출 근거 한 줄 */
@@ -165,6 +180,14 @@ export interface Candidate {
   score: ScoreResult;
   /** 건축 데이터 원천 상태 */
   sourceStatus: DataStatus;
+  /**
+   * 인접 농지(연속지적도) 조회 상태.
+   * VWORLD_API_KEY 미연동이면 "unconfigured" 이며 farmlands 는 빈 배열이다(가짜 필지 없음).
+   * 필드가 없는 문서는 목업 시절 수집분이므로 조회 시점에 정리된다.
+   */
+  landStatus?: DataStatus;
+  /** 목업 시절 저장된 가짜 필지를 읽기 시점에 제거한 건수 (DB 문서는 보존) */
+  legacyMockParcels?: number;
   /** 최초 수집 시각 */
   firstSeenAt: string;
   /** 마지막 갱신 시각 */
@@ -189,11 +212,9 @@ export interface PipelineOptions {
   maxPlatAreaM2: number;
   /** 인접 농지 반경 m (기본 30, 25~30) */
   radiusM: number;
-  /** 목업 강제 여부 (키가 있어도 목업 사용) */
-  forceMock: boolean;
 }
 
-export type StageKey = "collect" | "filter" | "spatial" | "poi" | "score" | "store";
+export type StageKey = "cache" | "collect" | "filter" | "spatial" | "poi" | "score" | "store";
 
 export interface StageLog {
   stage: StageKey;
@@ -205,6 +226,17 @@ export interface StageLog {
   details: string[];
 }
 
+export interface RegionSyncView {
+  sigunguCd: string;
+  regionName: string;
+  lastSyncedAt: string | null;
+  nextAllowedAt: string | null;
+  candidateCount: number;
+  /** 이번 실행에서 API 호출을 건너뛴 이유 (cached · running · cooldown · error) */
+  reason: "cached" | "running" | "cooldown" | "error" | "executed";
+  message: string;
+}
+
 export interface RunSummary {
   runId: string;
   startedAt: string;
@@ -212,7 +244,22 @@ export interface RunSummary {
   durationMs: number;
   options: PipelineOptions;
   range: { from: string; to: string };
-  dataMode: "live" | "mock" | "mixed";
+  dataMode: DataMode;
+  /** 인접 농지(연속지적도) 조회 상태 — unconfigured 이면 미조회(가짜 필지 없음) */
+  landStatus: DataStatus;
+  /** 이번 실행에서 24시간 캐시로 건너뛴 시군구 (기존 실데이터 표시) */
+  cachedRegions: RegionSyncView[];
+  /** 이번 실행에서 실제로 수집한 시군구 */
+  executedRegions: RegionSyncView[];
+  /** 동시 실행 락·실패 쿨다운으로 건너뛴 시군구 */
+  skippedRegions: RegionSyncView[];
+  /** 캐시된 시군구를 포함해 다음에 새로 수집할 수 있는 가장 이른 시각 */
+  nextSyncAt: string | null;
+  regionSync: {
+    ttlHours: number;
+    lockMinutes: number;
+    store: "firestore" | "local" | "memory";
+  };
   stages: StageLog[];
   counts: {
     collected: number;

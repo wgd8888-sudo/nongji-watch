@@ -23,7 +23,10 @@ export async function GET(request: Request) {
 
   if (format === "md" || format === "markdown") {
     const modeParam = url.searchParams.get("dataMode");
-    const dataMode = modeParam === "live" || modeParam === "mock" || modeParam === "mixed" ? modeParam : undefined;
+    const dataMode =
+      modeParam === "live" || modeParam === "mock" || modeParam === "mixed" || modeParam === "unconfigured"
+        ? modeParam
+        : undefined;
     const markdown = buildMarkdownReport(candidates, {
       generatedAt: new Date().toISOString(),
       dataMode,

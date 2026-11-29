@@ -1,3 +1,5 @@
+import type { DataMode } from "../types";
+
 export interface EnvItem {
   key: string;
   label: string;
@@ -25,8 +27,8 @@ export function getEnvStatus(): EnvItem[] {
       label: "VWorld API 키",
       group: "수집",
       configured: has("VWORLD_API_KEY"),
-      required: true,
-      note: "연속지적도 필지 조회·지번 지오코딩 (vworld.kr 무료 키)",
+      required: false,
+      note: "연속지적도 필지 조회·지번 지오코딩 (미연동 시 인접 농지를 비워 두고 화면에 표시)",
     },
     {
       key: "VWORLD_DOMAIN",
@@ -90,7 +92,7 @@ export function getEnvStatus(): EnvItem[] {
       group: "저장",
       configured: has("FIREBASE_PROJECT_ID"),
       required: false,
-      note: "Firestore 저장 (Spark 무료 플랜). 미설정 시 로컬 JSON",
+      note: "Firestore 저장 + 시군구 24시간 캐시 (Spark 무료 플랜). 미설정 시 로컬 JSON",
     },
     {
       key: "FIREBASE_API_KEY",
@@ -106,24 +108,47 @@ export function getEnvStatus(): EnvItem[] {
       group: "저장",
       configured: has("FIREBASE_COLLECTION"),
       required: false,
-      note: "기본값 nongji_candidates",
+      note: "기본값 nongji_candidates / 캐시 nongji_region_sync",
     },
   ];
 }
 
-export type DataMode = "live" | "mock" | "mixed";
+export interface SourceStatus {
+  buildings: boolean;
+  parcels: boolean;
+  poi: boolean;
+}
 
-/** 수집·지도·저장 설정 조합으로 데이터 모드를 요약한다. */
+/** 어떤 실데이터 출처가 연동되어 있는지 (값은 노출하지 않음) */
+export function getSourceStatus(): SourceStatus {
+  const has = (key: string): boolean => Boolean(process.env[key]?.trim());
+  return {
+    buildings: has("DATA_GO_KR_API_KEY"),
+    parcels: has("VWORLD_API_KEY"),
+    poi: Boolean(
+      (has("NAVER_API_HUB_CLIENT_ID") && has("NAVER_API_HUB_CLIENT_SECRET")) ||
+        (has("NAVER_CLIENT_ID") && has("NAVER_CLIENT_SECRET")) ||
+        has("KAKAO_REST_API_KEY") ||
+        has("GOOGLE_MAPS_API_KEY"),
+    ),
+  };
+}
+
+/**
+ * 데이터 모드 요약.
+ * 운영 경로에서는 목업을 만들지 않으므로 "mock"은 테스트 실행에서만 나타난다.
+ * - live: 세 출처 모두 연동
+ * - mixed: 일부만 연동 (미연동 항목은 화면에 미조회로 표시)
+ * - unconfigured: 실데이터 출처가 하나도 없음 (가짜 데이터 없음)
+ */
 export function getDataMode(): DataMode {
-  const collect = Boolean(process.env.DATA_GO_KR_API_KEY?.trim() && process.env.VWORLD_API_KEY?.trim());
-  const poi = Boolean(
-    (process.env.NAVER_API_HUB_CLIENT_ID?.trim() && process.env.NAVER_API_HUB_CLIENT_SECRET?.trim()) ||
-      (process.env.NAVER_CLIENT_ID?.trim() && process.env.NAVER_CLIENT_SECRET?.trim()) ||
-      process.env.KAKAO_REST_API_KEY?.trim() ||
-      process.env.GOOGLE_MAPS_API_KEY?.trim(),
-  );
-
-  if (collect && poi) return "live";
-  if (!collect && !poi) return "mock";
+  const { buildings, parcels, poi } = getSourceStatus();
+  if (buildings && parcels && poi) return "live";
+  if (!buildings && !parcels && !poi) return "unconfigured";
   return "mixed";
+}
+
+/** 인접 농지(연속지적도) 상태 */
+export function getLandStatus(): "live" | "unconfigured" {
+  return getSourceStatus().parcels ? "live" : "unconfigured";
 }

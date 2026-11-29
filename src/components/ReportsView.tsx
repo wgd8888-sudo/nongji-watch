@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Candidate } from "@/lib/types";
+import type { Candidate, DataMode } from "@/lib/types";
 import { CandidateDrawer } from "./CandidateDrawer";
 import { EmptyState, GradeBadge, Spinner, StatusBadge } from "./ui";
 import { formatDateTime, formatNumber } from "@/lib/format";
@@ -23,7 +23,8 @@ export function ReportsView() {
   const [region, setRegion] = useState<string>("all");
   const [name, setName] = useState<NameFilter>("all");
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
-  const [dataMode, setDataMode] = useState<"live" | "mock" | "mixed" | null>(null);
+  const [dataMode, setDataMode] = useState<DataMode | null>(null);
+  const [landStatus, setLandStatus] = useState<"live" | "unconfigured" | null>(null);
   const [downloading, setDownloading] = useState<Format | null>(null);
 
   const load = useCallback(async () => {
@@ -41,7 +42,10 @@ export function ReportsView() {
     void load();
     fetch("/api/config")
       .then((r) => r.json())
-      .then((data: { dataMode: "live" | "mock" | "mixed" }) => setDataMode(data.dataMode))
+      .then((data: { dataMode: DataMode; landStatus?: "live" | "unconfigured" }) => {
+        setDataMode(data.dataMode);
+        setLandStatus(data.landStatus ?? null);
+      })
       .catch(() => undefined);
   }, [load]);
 
@@ -188,12 +192,20 @@ export function ReportsView() {
         </div>
       </div>
 
-      {dataMode !== null && dataMode !== "live" ? (
+      {dataMode === "mock" ? (
         <div className="panel flex items-start gap-3 border-amber-500/25 bg-amber-500/[0.04] px-4 py-3 no-print">
           <span className="mt-0.5 text-amber-300">⚠</span>
           <p className="text-[12px] leading-relaxed text-amber-200/80">
-            이 리포트에는 <b className="text-amber-200">목업 데이터</b>가 포함될 수 있습니다. 실제 신고 자료로 사용하기 전에
-            API 키를 설정해 실데이터로 다시 실행하세요.
+            이 리포트는 <b className="text-amber-200">테스트 목업 실행</b> 결과입니다. 운영 경로에서는 목업을 만들지 않습니다.
+          </p>
+        </div>
+      ) : null}
+      {landStatus === "unconfigured" ? (
+        <div className="panel flex items-start gap-3 border-sky-500/25 bg-sky-500/[0.04] px-4 py-3 no-print">
+          <span className="mt-0.5 text-sky-300">ⓘ</span>
+          <p className="text-[12px] leading-relaxed text-sky-200/80">
+            인접 농지(연속지적도)는 <b className="text-sky-200">브이월드 키 미연동으로 미조회</b> 상태입니다. 인접 농지
+            항목은 0점 처리되어 있으며 가짜 필지는 포함되어 있지 않습니다.
           </p>
         </div>
       ) : null}

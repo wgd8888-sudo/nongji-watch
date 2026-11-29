@@ -48,6 +48,7 @@ function candidate(id: string, overrides: Partial<Candidate> = {}): Candidate {
     farmlandStats: { total: 0, jeon: 0, dap: 0, gwa: 0, areaM2: 0, nearestM: null },
     score: { score: 60, grade: "medium", factors: [] },
     sourceStatus: "verified",
+    landStatus: "verified",
     firstSeenAt: "2026-11-29T00:00:00.000Z",
     lastSeenAt: "2026-11-29T00:00:00.000Z",
     seenCount: 1,

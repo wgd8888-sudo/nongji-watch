@@ -7,8 +7,10 @@
 현장 확인과 신고서 정리에 바로 쓸 수 있습니다.
 
 > ⚠️ 이 시스템은 **위반 여부를 확정하지 않습니다.** 공개 데이터의 교차 분석 결과일 뿐이며, 신고 전에
-> 관할 시군구청 농지 담당 부서에서 지목·이용 현황을 확인해야 합니다. 목업 모드에서는 실존 정보가 아닌
-> 샘플 데이터가 표시됩니다.
+> 관할 시군구청 농지 담당 부서에서 지목·이용 현황을 확인해야 합니다.
+>
+> **운영 경로는 100% 실데이터입니다.** 연동되지 않은 출처는 임의 값·가짜 필지로 채우지 않고 비워 두고
+> 화면에 `미연동(미조회)`으로 표시합니다. 목업 데이터는 단위 테스트에서만 씁니다.
 
 ---
 
@@ -22,9 +24,10 @@
 | 인접 농지 | VWorld 연속지적도 기준 반경 **25~30m**(기본 30m) 내 `전`·`답`·`과`, **상가 필지(동일 PNU) 제외** |
 | 지도 검증 | 네이버(NAVER API HUB / 기존 개발자센터)·카카오·구글 Places 교차 검증, 재시도·호출 간격·타임아웃 |
 | 상호 표시 | 인허가 상호 우선, 인허가 시점에 상호가 없으면(`(상호 없음)`) 지도 POI 상호를 대표 상호로 표시. 표·검색·CSV·Markdown에 동일 적용 |
-| 상태 플래그 | `verified` / `mock` / `manual_needed` / `api_error` 를 후보·제공자 단위로 표시 |
+| 상태 플래그 | `verified` / `manual_needed` / `api_error` / `unconfigured`(미연동) 를 후보·제공자 단위로 표시 |
 | 스코어링 | 지도 매칭 30 · 대지 대비 연면적 밀도 25 · 인접 필지 수 25 · `전` 포함 20 = 100점 |
 | 저장 | **Firebase Firestore(Spark)** 또는 로컬 JSON 폴백, PNU 기준 **UPSERT(중복 방지)** |
+| 시군구 캐시 | `nongji_region_sync/{sigunguCd}` 에 수집 이력 — 같은 시군구는 **24시간에 한 번만** 외부 API 호출, 3분 동시 실행 락, 실패 시 10분 쿨다운 |
 | 리포트 | 표 UI · CSV(엑셀 호환 BOM) · Markdown 복사/다운로드 · 인쇄 |
 
 > **수집 방식**: 건축HUB 건축인허가정보는 `sigunguCd`(5자리)와 `bjdongCd`(법정동코드 5자리)가 모두 필요하며
@@ -33,7 +36,8 @@
 > 진천군 90곳(읍·면 7 + 리 83), 음성군 124곳(읍·면 9 + 리 115) 법정동코드를 동시 6개·호출 간격 110ms로 순회합니다.
 > 공공데이터포털 초당 요청 제한(429)을 넘지 않도록 슬롯 예약형 리미터를 쓰고, 실패한 곳은 한 번 더 시도합니다.
 > 수집 예산 28초·전체 예산 50초(`PIPELINE_TIME_BUDGET_MS`)로 끊어 Vercel Hobby(함수 60초)에서 504가 나지 않게 했습니다.
-> 파이프라인 실행 API는 `POST /api/pipeline` 과 `POST /api/pipeline/run` 두 경로를 모두 지원합니다.
+> 파이프라인 실행 API는 `POST /api/pipeline`, `POST /api/pipeline/run`, `POST /api/run` 세 경로를 모두 지원합니다.
+> `GET /api/pipeline`(=`GET /api/run`)은 외부 호출 없이 시군구 캐시 상태(최근 수집·다음 갱신 가능 시각)를 돌려줍니다.
 
 ### 위치 기반 인근 시군구
 
@@ -73,12 +77,15 @@ npm install
 npm run dev          # http://localhost:3000
 ```
 
-API 키를 하나도 설정하지 않아도 **목업 모드**로 전체 파이프라인이 동작합니다.
+API 키가 없으면 해당 출처는 **미연동(미조회)** 으로 표시되고, 있는 출처만 실데이터로 동작합니다.
+가짜 데이터를 만들지 않으므로, 동작 확인에는 각 API 키를 설정하세요. 목업은 테스트에서만 씁니다.
+
 대시보드에서 `지금 실행하기`, 파이프라인 페이지에서 `파이프라인 실행`을 누르면 됩니다.
+같은 시군구를 다시 실행해도 24시간 안에는 외부 API를 호출하지 않고 저장된 실데이터를 보여줍니다.
 
 ```bash
 npm run typecheck    # tsc --noEmit
-npm test             # vitest (111 tests)
+npm test             # vitest (132 tests)
 npm run build        # 프로덕션 빌드
 npm start            # 프로덕션 서버
 ```
@@ -98,9 +105,15 @@ npm start            # 프로덕션 서버
 | `GOOGLE_MAPS_API_KEY` | 지도 | Google Places API (New) — 보조 검증, 호출 과금 |
 | `FIREBASE_PROJECT_ID` / `FIREBASE_API_KEY` | 저장 | Firestore REST 저장 (Spark 무료 플랜) |
 | `FIREBASE_COLLECTION` | 선택 | 기본 `nongji_candidates` |
+| `FIREBASE_REGION_SYNC_COLLECTION` | 선택 | 시군구 캐시 컬렉션 기본 `nongji_region_sync` |
+| `REGION_SYNC_TTL_HOURS` | 선택 | 시군구 재수집 주기 기본 `24` (최소 10분) |
+| `REGION_SYNC_LOCK_MINUTES` | 선택 | 동시 실행 락 유지 기본 `3` |
+| `REGION_SYNC_FAILED_RETRY_MINUTES` | 선택 | 수집 실패 후 재시도 대기 기본 `10` |
 | `LOCAL_STORE_PATH` | 선택 | 로컬 저장 경로 기본 `.data/candidates.json` |
+| `LOCAL_REGION_SYNC_PATH` | 선택 | 로컬 캐시 경로 기본 `.data/region-sync.json` |
 
-키가 일부만 있으면 있는 소스만 실데이터로 쓰고, 나머지는 목업/수동 확인으로 표시하며 파이프라인은 멈추지 않습니다.
+키가 일부만 있으면 있는 소스만 실데이터로 쓰고, 나머지는 `미연동(미조회)`/수동 확인으로 표시하며 파이프라인은 멈추지 않습니다.
+미연동 항목은 점수에서 0점 처리되므로 순위가 실제보다 낮게 나올 수 있습니다(화면에 안내).
 
 ### Firestore 보안 규칙 (개발용)
 
@@ -113,6 +126,10 @@ service cloud.firestore {
   match /databases/{database}/documents {
     match /nongji_candidates/{docId} {
       allow read, write: if true;   // 개발용 — 운영에서는 인증 규칙으로 교체
+    }
+    // 시군구 24시간 캐시 (규칙을 열지 않으면 nongji_candidates 로 자동 대체 저장)
+    match /nongji_region_sync/{docId} {
+      allow read, write: if true;   // 개발용
     }
   }
 }

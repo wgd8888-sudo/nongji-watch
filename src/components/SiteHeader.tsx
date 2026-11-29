@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import type { DataMode } from "@/lib/types";
 
 const NAV = [
   { href: "/", label: "대시보드" },
@@ -11,7 +12,8 @@ const NAV = [
 ];
 
 interface ConfigResponse {
-  dataMode: "live" | "mock" | "mixed";
+  dataMode: DataMode;
+  landStatus?: "live" | "unconfigured";
   store: { kind: string; name: string };
 }
 
@@ -39,8 +41,12 @@ export function SiteHeader() {
       : config.dataMode === "live"
         ? "실데이터"
         : config.dataMode === "mixed"
-          ? "일부 실데이터"
-          : "목업 데이터";
+          ? config.landStatus === "unconfigured"
+            ? "실데이터 · 농지 미연동"
+            : "일부 실데이터"
+          : config.dataMode === "mock"
+            ? "목업(테스트)"
+            : "실데이터 미연동";
 
   return (
     <header className="sticky top-0 z-30 border-b border-line-soft bg-canvas/80 backdrop-blur-xl">

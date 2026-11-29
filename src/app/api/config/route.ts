@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { createStore, getStoreInfo } from "@/lib/store";
-import { getDataMode, getEnvStatus } from "@/lib/config/env";
+import { createStore, getRegionSyncInfo, getStoreInfo } from "@/lib/store";
+import { getDataMode, getEnvStatus, getLandStatus, getSourceStatus } from "@/lib/config/env";
 import { REGIONS } from "@/lib/config/regions";
 import {
   DEFAULT_MAX_PLAT_AREA_M2,
@@ -10,6 +10,7 @@ import {
   MAX_RADIUS_M,
   MIN_RADIUS_M,
 } from "@/lib/constants";
+import { regionSyncTtlHours, regionSyncTtlMs } from "@/lib/store/region-sync";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -24,7 +25,13 @@ export async function GET() {
 
   return NextResponse.json({
     dataMode: getDataMode(),
+    landStatus: getLandStatus(),
+    sources: getSourceStatus(),
     store: getStoreInfo(),
+    regionSync: {
+      ...getRegionSyncInfo(),
+      ttlHours: regionSyncTtlHours(regionSyncTtlMs()),
+    },
     env: getEnvStatus(),
     regions: REGIONS,
     defaults: {

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import type { PipelineOptions, Region, RunSummary } from "@/lib/types";
+import type { DataMode, PipelineOptions, Region, RegionSyncView, RunSummary } from "@/lib/types";
 import { Badge } from "./Badge";
 import { Spinner } from "./ui";
 import { STAGE_LABEL } from "@/lib/constants";
@@ -20,8 +20,10 @@ interface EnvItem {
 }
 
 interface ConfigResponse {
-  dataMode: "live" | "mock" | "mixed";
+  dataMode: DataMode;
+  landStatus: "live" | "unconfigured";
   store: { kind: string; name: string; detail: string; configured: boolean };
+  regionSync: { name: string; detail: string; ttlHours: number };
   env: EnvItem[];
   regions: Region[];
   defaults: {
@@ -39,6 +41,31 @@ const stageStatusStyle = {
   skipped: { dot: "bg-slate-500", text: "text-slate-400", label: "건너뜀" },
 } as const;
 
+interface RegionSyncStatusResponse {
+  ok: boolean;
+  now?: string;
+  ttlHours: number;
+  lockMinutes: number;
+  store?: string;
+  nextSyncAt: string | null;
+  regions: RegionSyncView[];
+}
+
+const dataModeLabel: Record<string, string> = {
+  live: "실데이터",
+  mixed: "일부 실데이터",
+  unconfigured: "실데이터 미연동",
+  mock: "목업(테스트)",
+};
+
+const syncReasonStyle: Record<RegionSyncView["reason"], { dot: string; text: string; label: string }> = {
+  executed: { dot: "bg-emerald-400", text: "text-emerald-300", label: "이번 실행에서 수집" },
+  cached: { dot: "bg-sky-400", text: "text-sky-300", label: "24시간 캐시 — API 미호출" },
+  running: { dot: "bg-amber-400", text: "text-amber-300", label: "다른 실행 진행 중" },
+  cooldown: { dot: "bg-amber-400", text: "text-amber-300", label: "실패 후 재시도 대기" },
+  error: { dot: "bg-rose-400", text: "text-rose-300", label: "수집 실패" },
+};
+
 export function PipelineRunner() {
   const [config, setConfig] = useState<ConfigResponse | null>(null);
   const [baseDate, setBaseDate] = useState(todayISO());
@@ -49,10 +76,19 @@ export function PipelineRunner() {
   const [regionCodes, setRegionCodes] = useState<string[]>([]);
   /** 설정 목록 밖에서 위치·인근으로 고른 지역 (칩 표시용) */
   const [extraRegions, setExtraRegions] = useState<{ code: string; name: string; sido?: string }[]>([]);
-  const [forceMock, setForceMock] = useState(false);
   const [running, setRunning] = useState(false);
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<RegionSyncStatusResponse | null>(null);
+
+  const loadSyncStatus = useCallback(async () => {
+    try {
+      const response = await fetch("/api/pipeline", { cache: "no-store" });
+      setSyncStatus((await response.json()) as RegionSyncStatusResponse);
+    } catch {
+      // 캐시 상태는 보조 정보이므로 실패해도 실행을 막지 않는다.
+    }
+  }, []);
 
   useEffect(() => {
     fetch("/api/config")
@@ -67,7 +103,8 @@ export function PipelineRunner() {
         setMaxPyeong(Math.round(data.defaults.maxPlatAreaM2 / 3.305785));
       })
       .catch(() => undefined);
-  }, []);
+    void loadSyncStatus();
+  }, [loadSyncStatus]);
 
   const run = useCallback(async () => {
     setRunning(true);
@@ -80,7 +117,6 @@ export function PipelineRunner() {
         maxPlatAreaM2: Math.round(maxPyeong * 3.305785),
         radiusM,
         regionCodes,
-        forceMock,
       };
       const response = await fetch("/api/pipeline", {
         method: "POST",
@@ -92,12 +128,13 @@ export function PipelineRunner() {
       setSummary(data.summary);
       const refreshed = await fetch("/api/config").then((r) => r.json());
       setConfig(refreshed);
+      await loadSyncStatus();
     } catch (err) {
       setError(err instanceof Error ? err.message : "실행 실패");
     } finally {
       setRunning(false);
     }
-  }, [baseDate, months, minPyeong, maxPyeong, radiusM, regionCodes, forceMock]);
+  }, [baseDate, months, minPyeong, maxPyeong, radiusM, regionCodes, loadSyncStatus]);
 
   // 설정 목록(진천·음성)과 위치로 고른 지역을 한 줄의 칩으로 합친다.
   const regionChipList: { code: string; name: string; sido?: string }[] = [
@@ -119,9 +156,14 @@ export function PipelineRunner() {
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[22px] font-semibold tracking-tight text-ink">파이프라인</h1>
           {config ? (
-            <Badge tone={config.dataMode === "live" ? "ok" : config.dataMode === "mixed" ? "warn" : "mock"}>
-              {config.dataMode === "live" ? "실데이터" : config.dataMode === "mixed" ? "일부 실데이터" : "목업 모드"}
+            <Badge
+              tone={config.dataMode === "live" ? "ok" : config.dataMode === "mock" ? "mock" : "warn"}
+            >
+              {dataModeLabel[config.dataMode] ?? config.dataMode}
             </Badge>
+          ) : null}
+          {config?.landStatus === "unconfigured" ? (
+            <Badge tone="warn">인접 농지 미연동(미조회)</Badge>
           ) : null}
         </div>
         <p className="mt-1 text-[13px] text-ink-dim">
@@ -232,15 +274,10 @@ export function PipelineRunner() {
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 rounded-lg border border-line bg-canvas/40 px-3 py-2">
-                <input
-                  type="checkbox"
-                  checked={forceMock}
-                  onChange={(event) => setForceMock(event.target.checked)}
-                  className="h-3.5 w-3.5 accent-emerald-500"
-                />
-                <span className="text-[11.5px] text-ink-dim">키가 있어도 목업으로 실행 (동작 확인용)</span>
-              </label>
+              <p className="rounded-lg border border-line-soft bg-canvas/40 px-3 py-2 text-[10.5px] leading-relaxed text-ink-faint">
+                같은 시군구는 <b className="text-ink-dim">{syncStatus?.ttlHours ?? 24}시간에 한 번</b>만 외부 API를
+                조회합니다. 캐시 기간 안에는 API를 호출하지 않고 기존 실데이터를 보여줍니다.
+              </p>
 
               <button
                 type="button"
@@ -252,6 +289,51 @@ export function PipelineRunner() {
               </button>
               {error ? <p className="text-[11.5px] text-rose-300">{error}</p> : null}
             </div>
+          </section>
+
+          <section className="panel px-4 py-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[13px] font-semibold text-ink">시군구 수집 캐시</h2>
+              <button
+                type="button"
+                onClick={() => void loadSyncStatus()}
+                className="rounded-lg border border-line px-2 py-1 text-[10.5px] text-ink-dim hover:bg-white/5 hover:text-ink"
+              >
+                새로고침
+              </button>
+            </div>
+            <p className="mt-1 text-[10.5px] text-ink-faint">
+              Firestore 실행 이력 · 시군구당 {syncStatus?.ttlHours ?? 24}시간 1회 수집
+            </p>
+            {syncStatus && syncStatus.regions.length > 0 ? (
+              <div className="mt-3 space-y-2">
+                {syncStatus.regions.map((region) => {
+                  const style = syncReasonStyle[region.reason] ?? syncReasonStyle.cached;
+                  return (
+                    <div key={region.sigunguCd} className="rounded-lg border border-line-soft bg-canvas/40 px-3 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11.5px] font-medium text-ink">
+                          {region.regionName}
+                          <span className="mono ml-1.5 text-[10px] text-ink-faint">{region.sigunguCd}</span>
+                        </span>
+                        <span className={`inline-flex items-center gap-1.5 text-[10px] ${style.text}`}>
+                          <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} />
+                          {style.label}
+                        </span>
+                      </div>
+                      <div className="mono mt-1 text-[10px] text-ink-faint">
+                        최근 수집 {region.lastSyncedAt ? formatDateTime(region.lastSyncedAt) : "-"} · 다음 갱신{" "}
+                        {region.nextAllowedAt ? formatDateTime(region.nextAllowedAt) : "-"} · 후보 {region.candidateCount}건
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="mt-3 text-[11px] text-ink-faint">
+                아직 수집 이력이 없습니다. 처음 실행하는 시군구는 이번에 수집하고, 다음 24시간은 캐시를 씁니다.
+              </p>
+            )}
           </section>
 
           <section className="panel px-4 py-4">
@@ -304,7 +386,8 @@ export function PipelineRunner() {
                 활용신청 후 일반 인증키 발급
               </li>
               <li>
-                <b className="text-ink-dim">vworld.kr</b> 오픈API 인증키 발급 후 사용 도메인 등록 (로컬은 localhost)
+                <b className="text-ink-dim">vworld.kr</b> 오픈API 인증키 발급 후 사용 도메인 등록 (로컬은 localhost) —
+                미설정 시 인접 농지만 &lsquo;미조회&rsquo;로 표시되고 나머지는 정상 동작합니다.
               </li>
               <li>
                 <b className="text-ink-dim">NAVER API HUB</b>(네이버클라우드)에서 지역 검색 Application 등록 → Client ID·Secret
@@ -347,8 +430,10 @@ FIREBASE_API_KEY=`}</pre>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Badge tone={summary.dataMode === "live" ? "ok" : summary.dataMode === "mixed" ? "warn" : "mock"}>
-                    {summary.dataMode === "live" ? "실데이터" : summary.dataMode === "mixed" ? "혼합" : "목업"}
+                  <Badge
+                    tone={summary.dataMode === "live" ? "ok" : summary.dataMode === "mock" ? "mock" : "warn"}
+                  >
+                    {dataModeLabel[summary.dataMode] ?? summary.dataMode}
                   </Badge>
                   <Link
                     href="/"
@@ -371,6 +456,22 @@ FIREBASE_API_KEY=`}</pre>
                   </div>
                 ))}
               </div>
+              {summary.cachedRegions.length > 0 ? (
+                <div className="mt-3 rounded-lg border border-sky-500/20 bg-sky-500/[0.05] px-3 py-2 text-[10.5px] leading-relaxed text-sky-200/80">
+                  <b className="text-sky-200">
+                    {summary.cachedRegions.map((region) => region.regionName).join("·")}
+                  </b>
+                  은(는) 최근 {summary.regionSync.ttlHours}시간 내 수집 완료되어 외부 API를 호출하지 않았습니다. 기존
+                  실데이터를 표시합니다
+                  {summary.nextSyncAt ? ` (다음 갱신 가능: ${formatDateTime(summary.nextSyncAt)})` : ""}.
+                </div>
+              ) : null}
+              {summary.landStatus === "unconfigured" ? (
+                <div className="mt-2 rounded-lg border border-line-soft bg-canvas/40 px-3 py-2 text-[10.5px] leading-relaxed text-ink-faint">
+                  인접 농지(연속지적도): 브이월드 키 미연동으로 미조회 — 가짜 필지를 만들지 않았습니다. 건축인허가·카카오
+                  실영업은 실데이터입니다.
+                </div>
+              ) : null}
               {summary.warnings.length > 0 ? (
                 <ul className="mt-3 space-y-1 rounded-lg border border-amber-500/20 bg-amber-500/[0.05] px-3 py-2 text-[10.5px] text-amber-200/80">
                   {summary.warnings.map((warning) => (
@@ -397,7 +498,9 @@ FIREBASE_API_KEY=`}</pre>
               <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
                 <div className="text-2xl">🗂</div>
                 <p className="text-[12.5px] text-ink-dim">실행하면 단계별 수집 건수·소요 시간·실패 사유가 여기에 기록됩니다.</p>
-                <p className="text-[10.5px] text-ink-faint">외부 키가 없으면 목업으로 전체 흐름을 검증합니다.</p>
+                <p className="text-[10.5px] text-ink-faint">
+                  연동되지 않은 출처는 비워 두고 화면에 &lsquo;미조회&rsquo;로 표시합니다 (가짜 데이터 없음).
+                </p>
               </div>
             ) : (
               <div className="mt-4 space-y-0">

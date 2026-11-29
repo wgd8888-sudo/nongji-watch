@@ -1,9 +1,10 @@
 import type { Candidate, UpsertResult } from "../types";
 import type { CandidateStore } from "./types";
 import { mergeCandidate, sortCandidates } from "./types";
+import { sanitizeCandidate, sanitizeCandidates } from "./sanitize";
 import { HttpError, requestWithRetry } from "../http";
 
-type FirestoreValue =
+export type FirestoreValue =
   | { nullValue: null }
   | { booleanValue: boolean }
   | { integerValue: string }
@@ -78,6 +79,12 @@ export class FirestoreStore implements CandidateStore {
   private readonly baseUrl: string;
   private readonly projectId: string;
   private readonly collection: string;
+  /**
+   * 같은 서버 인스턴스에서 짧은 시간에 반복 조회할 때 Firestore 읽기 한도를 아낀다.
+   * 저장이 일어나면 즉시 무효화한다.
+   */
+  private listCache: { at: number; data: Candidate[] } | null = null;
+  private static readonly LIST_CACHE_MS = 30_000;
 
   constructor(
     projectId: string,
@@ -102,9 +109,12 @@ export class FirestoreStore implements CandidateStore {
 
   private toCandidate(doc: FirestoreDocument): Candidate | null {
     if (!doc.fields) return null;
-    const data = decodeFields(doc.fields) as unknown as Candidate;
+    const data = decodeFields(doc.fields) as unknown as Candidate & { recordType?: string };
     if (!data || typeof data.id !== "string") return null;
-    return data;
+    // 같은 컬렉션에 대체 저장된 시군구 캐시 문서(_region_sync_*)는 후보가 아니다.
+    if (data.recordType === "region_sync") return null;
+    // 목업 시절 가짜 필지가 남아 있어도 읽기 시점에 떼어낸다(문서는 보존).
+    return sanitizeCandidate(data);
   }
 
   /**
@@ -116,6 +126,8 @@ export class FirestoreStore implements CandidateStore {
 
     let existingById = new Map<string, Candidate>();
     try {
+      // 병합 기준은 항상 최신 문서여야 하므로 목록 캐시를 무시하고 다시 읽는다.
+      this.listCache = null;
       const existing = await this.list();
       existingById = new Map(existing.map((candidate) => [candidate.id, candidate]));
     } catch {
@@ -139,6 +151,8 @@ export class FirestoreStore implements CandidateStore {
       };
     });
 
+    this.listCache = null;
+
     const chunkSize = 400;
     for (let i = 0; i < writes.length; i += chunkSize) {
       const chunk = writes.slice(i, i + chunkSize);
@@ -159,6 +173,11 @@ export class FirestoreStore implements CandidateStore {
   }
 
   async list(): Promise<Candidate[]> {
+    const cachedList = this.listCache;
+    if (cachedList && Date.now() - cachedList.at < FirestoreStore.LIST_CACHE_MS) {
+      return cachedList.data;
+    }
+
     const results: Candidate[] = [];
     let pageToken: string | undefined;
 
@@ -180,7 +199,9 @@ export class FirestoreStore implements CandidateStore {
       pageToken = data.nextPageToken;
     }
 
-    return sortCandidates(results);
+    const sorted = sortCandidates(sanitizeCandidates(results));
+    this.listCache = { at: Date.now(), data: sorted };
+    return sorted;
   }
 
   async get(id: string): Promise<Candidate | null> {
@@ -199,6 +220,7 @@ export class FirestoreStore implements CandidateStore {
   }
 
   async clear(): Promise<number> {
+    this.listCache = null;
     const candidates = await this.list();
     for (const candidate of candidates) {
       await requestWithRetry(

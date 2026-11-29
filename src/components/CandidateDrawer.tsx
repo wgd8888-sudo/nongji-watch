@@ -195,12 +195,24 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
           <section>
             <div className="flex items-center justify-between">
               <SectionLabel>인접 농지 (1:N)</SectionLabel>
-              <span className="text-[11px] text-ink-faint">
-                {candidate.farmlandStats.total}필지 · 전 {candidate.farmlandStats.jeon} · 답{" "}
-                {candidate.farmlandStats.dap} · 과 {candidate.farmlandStats.gwa}
-              </span>
+              {candidate.landStatus && candidate.landStatus !== "verified" ? (
+                <StatusBadge status={candidate.landStatus} label={candidate.landStatus === "unconfigured" ? "미조회" : undefined} />
+              ) : (
+                <span className="text-[11px] text-ink-faint">
+                  {candidate.farmlandStats.total}필지 · 전 {candidate.farmlandStats.jeon} · 답{" "}
+                  {candidate.farmlandStats.dap} · 과 {candidate.farmlandStats.gwa}
+                </span>
+              )}
             </div>
-            {candidate.farmlands.length === 0 ? (
+            {candidate.landStatus === "unconfigured" ? (
+              <p className="mt-3 rounded-lg border border-line-soft bg-canvas/40 px-3 py-2.5 text-[11.5px] leading-relaxed text-ink-faint">
+                인접 농지(연속지적도): 브이월드 키 미연동으로 미조회 — 가짜 필지를 만들지 않았습니다. 건축인허가·카카오
+                실영업은 100% 실데이터입니다.
+                {candidate.legacyMockParcels
+                  ? ` (이전 목업 필지 ${candidate.legacyMockParcels}건은 표시하지 않습니다)`
+                  : ""}
+              </p>
+            ) : candidate.farmlands.length === 0 ? (
               <p className="mt-3 text-[12px] text-ink-faint">설정 반경 내 전·답·과 필지가 없습니다.</p>
             ) : (
               <div className="mt-3 overflow-hidden rounded-xl border border-line-soft">

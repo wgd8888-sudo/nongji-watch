@@ -257,11 +257,24 @@ export class DataGoKrBuildingSource implements BuildingSource {
 
     for (const region of context.regions) {
       // 진천·음성은 정적 목록, 그 외 시군구는 공공데이터포털 법정동코드 조회로 채운다.
-      const { dongs, estimated, source, note } = await resolveLegalDongsAsync(region.sigunguCd, {
-        apiKey: this.apiKey,
-        searchName: [region.sido, region.name].filter(Boolean).join(" "),
-        sido: region.sido,
-      });
+      // 시군구 실행 이력에 저장된 법정동 목록이 있으면 StanReginCd 를 다시 부르지 않는다.
+      const cachedDongs = context.dongCache?.[region.sigunguCd];
+      const { dongs, estimated, source, note } =
+        cachedDongs && cachedDongs.dongs.length > 0
+          ? {
+              dongs: cachedDongs.dongs,
+              estimated: false,
+              source: (cachedDongs.source || "publicdata") as "static" | "publicdata" | "estimated",
+              note: cachedDongs.note ?? "저장된 법정동 목록 사용 (StanReginCd 재호출 없음)",
+            }
+          : await resolveLegalDongsAsync(region.sigunguCd, {
+              apiKey: this.apiKey,
+              searchName: [region.sido, region.name].filter(Boolean).join(" "),
+              sido: region.sido,
+            });
+      if (!cachedDongs && !estimated && context.dongCache) {
+        context.dongCache[region.sigunguCd] = { dongs, source, note };
+      }
       if (estimated) {
         messages.push(`${region.name}: ${note ?? "읍·면·동 코드 목록이 없어 표준 코드 슬롯으로 조회"}`);
       } else if (source === "publicdata") {

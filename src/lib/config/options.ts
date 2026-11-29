@@ -75,6 +75,5 @@ export function normalizeOptions(input: Partial<PipelineOptions> = {}): Pipeline
     minPlatAreaM2: minPlat,
     maxPlatAreaM2: maxPlat,
     radiusM,
-    forceMock: Boolean(input.forceMock),
   };
 }

@@ -3,6 +3,7 @@ import path from "node:path";
 import type { Candidate, UpsertResult } from "../types";
 import type { CandidateStore } from "./types";
 import { mergeCandidate, sortCandidates } from "./types";
+import { sanitizeCandidate, sanitizeCandidates } from "./sanitize";
 
 interface StoreFile {
   version: 1;
@@ -92,13 +93,14 @@ export class LocalJsonStore implements CandidateStore {
   async list(): Promise<Candidate[]> {
     return this.enqueue(async () => {
       const store = await this.load();
-      return sortCandidates(Object.values(store));
+      return sortCandidates(sanitizeCandidates(Object.values(store)));
     });
   }
 
   async get(id: string): Promise<Candidate | null> {
     const store = await this.load();
-    return store[id] ?? null;
+    const found = store[id];
+    return found ? sanitizeCandidate(found) : null;
   }
 
   async clear(): Promise<number> {

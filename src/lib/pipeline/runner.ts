@@ -1,23 +1,29 @@
 import type {
   Candidate,
+  DataMode,
   DataStatus,
   FarmlandParcel,
   PipelineOptions,
+  RegionSyncView,
   RunSummary,
   StageLog,
 } from "../types";
 import { normalizeOptions } from "../config/options";
 import { NO_BUILDING_NAME } from "../constants";
 import { resolveDateRange, isWithinRange, formatISODate } from "../date-range";
-import { createAdapters, type AdapterBundle, type AdapterEnv } from "../adapters";
+import { createAdapters, type AdapterBundle } from "../adapters";
 import type { CollectContext } from "../adapters/types";
-import { filterSmallFacilities, m2ToPyeong, normalizeJimok, selectAdjacentFarmlands } from "../filter";
+import { filterSmallFacilities, m2ToPyeong, selectAdjacentFarmlands } from "../filter";
+import { farmlandStatsOf } from "../farmland";
 import { ensurePnu } from "../pnu";
 import { scoreCandidate } from "../scoring";
-import { createStore } from "../store";
+import { createRegionSync, createStore, type CandidateStore } from "../store";
 import { LocalJsonStore } from "../store/local";
+import type { CachedDong, RegionAcquireResult, RegionSyncStore } from "../store/region-sync";
+import { earliestNextSync, regionSyncLockMs, regionSyncTtlHours, regionSyncTtlMs, toRegionSyncView } from "../store/region-sync";
 import { ensureRegion } from "../config/regions";
 import { mapWithConcurrency } from "../async";
+import { formatDateTime } from "../format";
 import type { BuildingRecord, PoiSummary } from "../types";
 
 const MAX_CANDIDATES_PER_RUN = 150;
@@ -33,8 +39,11 @@ const DEFAULT_TIME_BUDGET_MS = 50000;
 
 export interface RunDeps {
   adapters?: AdapterBundle;
-  store?: ReturnType<typeof createStore>;
+  store?: CandidateStore;
+  regionSync?: RegionSyncStore;
   now?: () => Date;
+  /** 단위 테스트 전용 — 운영 경로에서는 넘기지 않는다. */
+  allowMock?: boolean;
 }
 
 function newRunId(now: Date): string {
@@ -55,38 +64,15 @@ function emptyPoiStats(): PoiSummary {
   };
 }
 
-function farmlandStatsOf(parcels: FarmlandParcel[]) {
-  let jeon = 0;
-  let dap = 0;
-  let gwa = 0;
-  let area = 0;
-  let nearest: number | null = null;
-  for (const parcel of parcels) {
-    const jimok = normalizeJimok(parcel.jimok as string);
-    if (jimok === "전") jeon += 1;
-    else if (jimok === "답") dap += 1;
-    else if (jimok === "과") gwa += 1;
-    area += Number(parcel.areaM2) || 0;
-    if (nearest === null || parcel.distanceM < nearest) nearest = parcel.distanceM;
-  }
-  return {
-    total: parcels.length,
-    jeon,
-    dap,
-    gwa,
-    areaM2: Math.round(area * 10) / 10,
-    nearestM: nearest !== null ? Math.round(nearest * 10) / 10 : null,
-  };
-}
-
 function buildCandidate(params: {
   record: BuildingRecord;
   farmlands: FarmlandParcel[];
+  landStatus: DataStatus;
   poi: PoiSummary;
   runId: string;
   nowISO: string;
 }): Candidate {
-  const { record, farmlands, poi, runId, nowISO } = params;
+  const { record, farmlands, landStatus, poi, runId, nowISO } = params;
   const sigunguName = record.sigunguCode ? ensureRegion(record.sigunguCode).name : "";
   const pnu = ensurePnu(record);
   const id = pnu ?? `rec-${record.sigunguCode || "00000"}-${record.sourceId}`;
@@ -97,6 +83,7 @@ function buildCandidate(params: {
     platAreaM2: record.platAreaM2,
     totalFloorAreaM2: record.totalFloorAreaM2,
     farmlands,
+    landStatus,
   });
 
   return {
@@ -123,6 +110,7 @@ function buildCandidate(params: {
     farmlandStats,
     score,
     sourceStatus: record.sourceStatus,
+    landStatus,
     firstSeenAt: nowISO,
     lastSeenAt: nowISO,
     seenCount: 1,
@@ -130,16 +118,69 @@ function buildCandidate(params: {
   };
 }
 
-function pickDataMode(statuses: DataStatus[]): RunSummary["dataMode"] {
-  if (statuses.length === 0) return "mock";
-  const hasMock = statuses.includes("mock");
-  const hasLive = statuses.some((s) => s !== "mock");
-  if (hasMock && hasLive) return "mixed";
-  return hasMock ? "mock" : "live";
+function pickDataMode(statuses: DataStatus[], adapters: AdapterBundle): DataMode {
+  if (statuses.includes("mock")) return "mock";
+  const live = adapters.status;
+  const allLive = live.buildings.live && live.parcels.live && live.poi.live;
+  if (allLive) return "live";
+  if (!live.buildings.live && !live.parcels.live && !live.poi.live) return "unconfigured";
+  return "mixed";
+}
+
+interface SyncOutcome {
+  decisions: RegionAcquireResult[];
+  executed: RegionAcquireResult[];
+  cached: RegionAcquireResult[];
+  skipped: RegionAcquireResult[];
 }
 
 /**
- * 파이프라인 실행: 수집 → 필터 → 공간 매칭 → POI 검증 → 스코어링 → UPSERT
+ * 시군구별 24시간 캐시 판단.
+ * 같은 시군구는 24시간에 한 번만 외부 API를 호출하고, 진행 중(3분 락)·실패 쿨다운도 건너뛴다.
+ */
+async function decideRegions(params: {
+  sync: RegionSyncStore;
+  regions: { sigunguCd: string; name: string }[];
+  runId: string;
+  now: Date;
+  warn: (message: string) => void;
+}): Promise<SyncOutcome> {
+  const decisions: RegionAcquireResult[] = [];
+  for (const region of params.regions) {
+    try {
+      decisions.push(
+        await params.sync.acquire({
+          sigunguCd: region.sigunguCd,
+          regionName: region.name,
+          runId: params.runId,
+          now: params.now,
+        }),
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "캐시 상태 조회 실패";
+      params.warn(`${region.name}: 시군구 캐시 상태를 읽지 못해 이번 실행에서 건너뜁니다 — ${message}`);
+      decisions.push({
+        sigunguCd: region.sigunguCd,
+        regionName: region.name,
+        decision: "error",
+        state: null,
+        lastSyncedAt: null,
+        nextAllowedAt: null,
+        candidateCount: 0,
+        message: `캐시 상태 조회 실패 — ${message}`,
+      });
+    }
+  }
+  return {
+    decisions,
+    executed: decisions.filter((d) => d.decision === "acquired"),
+    cached: decisions.filter((d) => d.decision === "cached"),
+    skipped: decisions.filter((d) => d.decision === "running" || d.decision === "cooldown" || d.decision === "error"),
+  };
+}
+
+/**
+ * 파이프라인 실행: 캐시 확인 → 수집 → 필터 → 공간 매칭 → POI 검증 → 스코어링 → UPSERT
  * 단계별 실패는 로그에 남기고 가능한 범위에서 계속 진행한다.
  */
 export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: RunDeps = {}): Promise<RunSummary> {
@@ -153,21 +194,24 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
   const options = normalizeOptions(rawOptions);
   const range = resolveDateRange(options.baseDate, options.months);
 
-  const env: AdapterEnv = {
-    dataGoKrKey: process.env.DATA_GO_KR_API_KEY,
-    vworldKey: process.env.VWORLD_API_KEY,
-    vworldDomain: process.env.VWORLD_DOMAIN,
-    naverClientId: process.env.NAVER_CLIENT_ID,
-    naverClientSecret: process.env.NAVER_CLIENT_SECRET,
-    naverHubClientId: process.env.NAVER_API_HUB_CLIENT_ID,
-    naverHubClientSecret: process.env.NAVER_API_HUB_CLIENT_SECRET,
-    kakaoRestKey: process.env.KAKAO_REST_API_KEY,
-    googleMapsKey: process.env.GOOGLE_MAPS_API_KEY,
-    forceMock: options.forceMock,
-  };
-
-  const adapters = deps.adapters ?? createAdapters(env);
+  const adapters =
+    deps.adapters ??
+    createAdapters({
+      dataGoKrKey: process.env.DATA_GO_KR_API_KEY,
+      vworldKey: process.env.VWORLD_API_KEY,
+      vworldDomain: process.env.VWORLD_DOMAIN,
+      naverClientId: process.env.NAVER_CLIENT_ID,
+      naverClientSecret: process.env.NAVER_CLIENT_SECRET,
+      naverHubClientId: process.env.NAVER_API_HUB_CLIENT_ID,
+      naverHubClientSecret: process.env.NAVER_API_HUB_CLIENT_SECRET,
+      kakaoRestKey: process.env.KAKAO_REST_API_KEY,
+      googleMapsKey: process.env.GOOGLE_MAPS_API_KEY,
+      allowMock: deps.allowMock,
+    });
   const store = deps.store ?? createStore();
+  const sync = deps.regionSync ?? createRegionSync();
+  const ttlMs = sync.ttlMs ?? regionSyncTtlMs();
+  const lockMs = sync.lockMs ?? regionSyncLockMs();
 
   const stages: StageLog[] = [];
   const warnings: string[] = [];
@@ -186,7 +230,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     status: StageLog["status"],
     message: string,
     count: number | null,
-    startedMs: number,
+    stageStartedMs: number,
     details: string[] = [],
   ) => {
     stages.push({
@@ -194,50 +238,136 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
       status,
       message,
       count,
-      durationMs: Date.now() - startedMs,
+      durationMs: Date.now() - stageStartedMs,
       at: nowFn().toISOString(),
       details,
     });
   };
 
-  // 설정에 없는 시군구 코드도 전국 시군구 표에서 이름·좌표를 채워 그대로 조회한다(위치 기반 인근 시군구 실행).
-  const context: CollectContext = {
-    regions: options.regionCodes.map((code) => ensureRegion(code)),
-    range,
-    forceMock: options.forceMock,
-    log: (message) => warnings.push(message),
+  // ── 0. 시군구 24시간 캐시 확인 ────────────────────────────
+  const cacheStarted = Date.now();
+  const allRegions = options.regionCodes.map((code) => ensureRegion(code));
+  const outcome = await decideRegions({
+    sync,
+    regions: allRegions.map((region) => ({ sigunguCd: region.sigunguCd, name: region.name })),
+    runId,
+    now: startedAtDate,
+    warn: (message) => warnings.push(message),
+  });
+
+  const executedViews: RegionSyncView[] = [];
+  const cachedViews = outcome.cached.map(toRegionSyncView);
+  const skippedViews = outcome.skipped.map(toRegionSyncView);
+
+  addStage(
+    "cache",
+    outcome.executed.length === 0
+      ? "skipped"
+      : outcome.cached.length > 0 || outcome.skipped.length > 0
+        ? "partial"
+        : "ok",
+    outcome.executed.length === 0
+      ? `${outcome.decisions.length}개 시군구 모두 최근 ${regionSyncTtlHours(ttlMs)}시간 내 수집 완료 — 외부 API를 호출하지 않았습니다`
+      : `수집 ${outcome.executed.length}곳 · 캐시 ${outcome.cached.length}곳 — 시군구당 ${regionSyncTtlHours(ttlMs)}시간 1회 제한`,
+    outcome.executed.length,
+    cacheStarted,
+    outcome.decisions.map(
+      (decision) =>
+        `${decision.regionName}(${decision.sigunguCd}): ${decision.message}${
+          decision.nextAllowedAt ? ` · 다음 갱신 ${formatDateTime(decision.nextAllowedAt)}` : ""
+        }`,
+    ),
+  );
+
+  const baseSummary = (): Pick<
+    RunSummary,
+    "runId" | "startedAt" | "finishedAt" | "durationMs" | "options" | "range" | "dataMode" | "landStatus" | "cachedRegions" | "executedRegions" | "skippedRegions" | "nextSyncAt" | "regionSync" | "stages" | "counts" | "warnings" | "candidates"
+  > => {
+    const finishedAtDate = nowFn();
+    return {
+      runId,
+      startedAt: startedAtDate.toISOString(),
+      finishedAt: finishedAtDate.toISOString(),
+      durationMs: finishedAtDate.getTime() - startedAtDate.getTime(),
+      options,
+      range,
+      dataMode: pickDataMode([], adapters),
+      landStatus: adapters.parcels.live ? "verified" : "unconfigured",
+      cachedRegions: cachedViews,
+      executedRegions: executedViews,
+      skippedRegions: skippedViews,
+      nextSyncAt: earliestNextSync([...cachedViews, ...executedViews]),
+      regionSync: { ttlHours: regionSyncTtlHours(ttlMs), lockMinutes: Math.round(lockMs / 60000), store: sync.kind },
+      stages,
+      counts,
+      warnings,
+      candidates: [],
+    };
   };
 
-  const targetRegions = options.regionCodes;
+  // 모든 시군구가 캐시/락에 걸리면 수집 단계를 아예 실행하지 않는다 (외부 API 0회).
+  if (outcome.executed.length === 0) {
+    for (const stage of ["collect", "filter", "spatial", "poi", "score", "store"] as const) {
+      addStage(stage, "skipped", "외부 API 호출 없이 건너뜀 — 기존 실데이터를 표시합니다", 0, Date.now());
+    }
+    if (!adapters.parcels.live) {
+      warnings.push("VWORLD_API_KEY 미연동 — 인접 농지(연속지적도)는 조회하지 않았습니다 (가짜 필지 생성 없음).");
+    }
+    return baseSummary();
+  }
+
+  const executedRegions = outcome.executed.map((decision) => ensureRegion(decision.sigunguCd));
+  const targetRegions = outcome.executed.map((decision) => decision.sigunguCd);
+
+  // 이전 수집 때 저장한 법정동코드 목록을 넘겨 StanReginCd 재호출을 줄인다.
+  const dongCache: Record<string, { dongs: CachedDong[]; source: string; note?: string }> = {};
+  for (const decision of outcome.executed) {
+    const cachedDongs = decision.state?.dongs;
+    if (cachedDongs && cachedDongs.length > 0) {
+      dongCache[decision.sigunguCd] = {
+        dongs: cachedDongs,
+        source: decision.state?.dongSource ?? "publicdata",
+        note: "저장된 법정동 목록 사용 (StanReginCd 재호출 없음)",
+      };
+    }
+  }
+
+  const context: CollectContext = {
+    regions: executedRegions,
+    range,
+    allowMock: adapters.usingMock,
+    log: (message) => warnings.push(message),
+    dongCache,
+  };
 
   // ── 1. 수집 ───────────────────────────────────────────────
   let permits: BuildingRecord[] = [];
-  let collectStarted = Date.now();
+  const collectStarted = Date.now();
+  let collectError: string | null = null;
   try {
     const collected = await adapters.buildings.fetchPermits(context);
     permits = collected.records;
     counts.collected = permits.length;
     addStage(
       "collect",
-      collected.status === "api_error"
-        ? collected.records.length > 0
-          ? "partial"
-          : "error"
-        : collected.records.length > 0
+      collected.status === "api_error" || collected.status === "unconfigured"
+        ? "error"
+        : permits.length > 0
           ? "ok"
           : "partial",
       collected.message,
       permits.length,
       collectStarted,
       [
-        `소스: ${collected.message.includes("목업") ? "목업" : adapters.buildings.name}`,
+        `소스: ${adapters.buildings.name}`,
         `기간: ${range.from} ~ ${range.to}`,
         `지역: ${context.regions.map((r) => (r.sido ? `${r.sido} ${r.name}` : r.name)).join(", ") || targetRegions.join(", ")}`,
         ...(collected.details ?? []),
       ],
     );
   } catch (error) {
-    addStage("collect", "error", error instanceof Error ? error.message : "수집 실패", 0, collectStarted);
+    collectError = error instanceof Error ? error.message : "수집 실패";
+    addStage("collect", "error", collectError, 0, collectStarted, [`소스: ${adapters.buildings.name}`]);
   }
 
   // 기간·지역 필터 (원천이 기간 필터를 지원하지 않는 경우 대비)
@@ -329,16 +459,20 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
 
   // ── 3. 공간 매칭 ──────────────────────────────────────────
   const spatialStarted = Date.now();
-  const spatialResults: { record: BuildingRecord; farmlands: FarmlandParcel[] }[] = [];
+  const spatialResults: {
+    record: BuildingRecord;
+    farmlands: FarmlandParcel[];
+    landStatus: DataStatus;
+  }[] = [];
   let spatialErrors = 0;
+  let spatialVerified = 0;
 
   for (const record of targets) {
     const pnu = ensurePnu(record);
     let lat = record.lat;
     let lng = record.lng;
 
-    // 목업 지오코더의 좌표를 실제 지도 검색에 쓰면 엉뚱한 500m 반경으로 조회하게 된다.
-    // 좌표는 실제 지오코딩(VWorld)이 가능할 때만 채운다.
+    // 좌표는 실제 지오코딩(VWorld)이 가능할 때만 채운다 — 가짜 좌표로 반경 조회하지 않는다.
     if ((lat === null || lng === null) && record.address && adapters.parcels.live) {
       try {
         const point = await adapters.parcels.geocode(record.address);
@@ -365,21 +499,27 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
         radiusM: options.radiusM,
       });
       if (result.status === "api_error") spatialErrors += 1;
+      if (result.status === "verified") spatialVerified += 1;
 
-      const adjacent = selectAdjacentFarmlands(
-        result.parcels,
-        pnu,
-        options.radiusM,
-      ).filter((parcel) => parcel.pnu !== pnu);
+      const adjacent = selectAdjacentFarmlands(result.parcels, pnu, options.radiusM).filter(
+        (parcel) => parcel.pnu !== pnu,
+      );
 
-      spatialResults.push({ record, farmlands: adjacent });
+      spatialResults.push({ record, farmlands: adjacent, landStatus: result.status });
     } catch {
       spatialErrors += 1;
-      spatialResults.push({ record, farmlands: [] });
+      spatialResults.push({ record, farmlands: [], landStatus: "api_error" });
     }
   }
 
-  counts.withFarmland = spatialResults.filter((r) => r.farmlands.length > 0).length;  addStage(
+  counts.withFarmland = spatialResults.filter((r) => r.farmlands.length > 0).length;
+  const landStatus: DataStatus = !adapters.parcels.live
+    ? "unconfigured"
+    : spatialErrors > 0 && spatialVerified === 0
+      ? "api_error"
+      : "verified";
+
+  addStage(
     "spatial",
     !adapters.parcels.live
       ? "partial"
@@ -388,16 +528,18 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
           ? "partial"
           : "error"
         : "ok",
-    `반경 ${options.radiusM}m 내 전·답·과 필지 매칭 — ${counts.withFarmland}/${spatialResults.length}건에 인접 농지 존재`,
+    !adapters.parcels.live
+      ? `인접 농지 미조회 — VWORLD_API_KEY 미연동 (가짜 필지 생성 없음)`
+      : `반경 ${options.radiusM}m 내 전·답·과 필지 매칭 — ${counts.withFarmland}/${spatialResults.length}건에 인접 농지 존재`,
     spatialResults.reduce((sum, r) => sum + r.farmlands.length, 0),
     spatialStarted,
     [
       `자기 필지(동일 PNU) 제외 적용`,
       `지목 필터: 전·답·과`,
       ...(!adapters.parcels.live
-        ? ["VWORLD_API_KEY 미설정 — 목업 필지로 매칭한 참고값(현장 확인 필요)"]
+        ? ["VWORLD_API_KEY 미연동 — 인접 농지 0점 처리, 화면에 미조회로 표시"]
         : []),
-      ...(spatialErrors > 0 ? [`조회 실패 ${spatialErrors}건 — 수동 확인 필요`] : []),
+      ...(adapters.parcels.live && spatialErrors > 0 ? [`조회 실패 ${spatialErrors}건 — 수동 확인 필요`] : []),
     ],
   );
 
@@ -409,7 +551,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
   const poiResults = await mapWithConcurrency(
     spatialResults,
     IO_CONCURRENCY,
-    async (item): Promise<{ record: BuildingRecord; farmlands: FarmlandParcel[]; poi: PoiSummary }> => {
+    async (item): Promise<{ record: BuildingRecord; farmlands: FarmlandParcel[]; landStatus: DataStatus; poi: PoiSummary }> => {
       // 가장 오래 걸리는 단계이므로 남은 시간이 없으면 수동 확인으로 남긴다(응답 유실 방지).
       if (remainingMs() < 5000) {
         poiSkipped += 1;
@@ -442,7 +584,9 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     poiResults.length,
     poiStarted,
     [
-      `검증 소스: ${adapters.status.poi.providers.length > 0 ? adapters.status.poi.providers.join(", ") : "목업"}`,
+      `검증 소스: ${
+        adapters.status.poi.providers.length > 0 ? adapters.status.poi.providers.join(", ") : adapters.poi.name
+      }`,
       ...(poiErrors > 0 ? ["일부 제공자 호출 실패 — 해당 후보는 수동 확인 대상"] : []),
       ...(poiSkipped > 0 ? [`시간 예산 초과로 ${poiSkipped}건은 지도 검증 생략(수동 확인)`] : []),
     ],
@@ -455,6 +599,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     buildCandidate({
       record: item.record,
       farmlands: item.farmlands,
+      landStatus: item.landStatus,
       poi: item.poi,
       runId,
       nowISO,
@@ -478,6 +623,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
   const storeStarted = Date.now();
   let activeStore = store;
   let storeNote = "";
+  let storeFailed = false;
 
   try {
     const result = await activeStore.upsert(candidates);
@@ -498,36 +644,98 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
       );
       storeNote = `(대체 저장소) 신규 ${result.inserted}건 · 갱신 ${result.updated}건`;
     } catch (fallbackError) {
-      warnings.push(
-        `저장 실패: ${fallbackError instanceof Error ? fallbackError.message : "알 수 없는 오류"}`,
-      );
+      storeFailed = true;
+      warnings.push(`저장 실패: ${fallbackError instanceof Error ? fallbackError.message : "알 수 없는 오류"}`);
       storeNote = "저장 실패";
     }
   }
 
   addStage(
     "store",
-    storeNote.startsWith("저장 실패") ? "error" : "ok",
+    storeFailed ? "error" : "ok",
     `${activeStore.name} UPSERT — ${storeNote}`,
     counts.inserted + counts.updated,
     storeStarted,
     ["키: PNU(없으면 시군구-원천ID) — 동일 후보는 갱신되며 최초 수집 시각과 누적 횟수를 유지"],
   );
 
+  // ── 7. 시군구 캐시 기록 (성공/실패) ──────────────────────
+  const runSucceeded = !collectError && !storeFailed && (adapters.buildings.live || adapters.usingMock);
+  for (const decision of outcome.executed) {
+    const regionCode = decision.sigunguCd;
+    const candidateCount = candidates.filter((candidate) => candidate.sigunguCode === regionCode).length;
+    try {
+      if (runSucceeded) {
+        const record = await sync.complete({
+          sigunguCd: regionCode,
+          regionName: decision.regionName,
+          runId,
+          now: startedAtDate,
+          candidateCount,
+          dongs: dongCache[regionCode]?.dongs,
+          dongSource: dongCache[regionCode]?.source,
+        });
+        executedViews.push({
+          sigunguCd: regionCode,
+          regionName: decision.regionName,
+          lastSyncedAt: record.lastSyncedAt,
+          nextAllowedAt: record.nextAllowedAt,
+          candidateCount,
+          reason: "executed",
+          message: `이번 실행에서 수집 완료 (후보 ${candidateCount}건)`,
+        });
+      } else {
+        const reason = collectError ?? (storeFailed ? "저장 실패" : "건축인허가 미연동");
+        const record = await sync.fail({
+          sigunguCd: regionCode,
+          regionName: decision.regionName,
+          runId,
+          now: startedAtDate,
+          error: reason,
+        });
+        skippedViews.push({
+          sigunguCd: regionCode,
+          regionName: decision.regionName,
+          lastSyncedAt: record.lastSyncedAt,
+          nextAllowedAt: record.nextAllowedAt,
+          candidateCount: record.candidateCount,
+          reason: "error",
+          message: `수집 실패 — ${reason}`,
+        });
+        warnings.push(`${decision.regionName}: 수집 실패로 캐시를 갱신하지 않았습니다 — ${reason}`);
+      }
+    } catch (error) {
+      warnings.push(
+        `${decision.regionName}: 시군구 캐시 기록 실패 — ${
+          error instanceof Error ? error.message : "알 수 없는 오류"
+        }`,
+      );
+    }
+  }
+
+  if (!adapters.parcels.live) {
+    warnings.push(
+      "VWORLD_API_KEY 미연동 — 인접 농지(연속지적도)는 조회하지 않았고 가짜 필지도 만들지 않았습니다. 지도 검증·건축인허가는 실데이터입니다.",
+    );
+  }
+
   const finishedAtDate = nowFn();
-  const dataStatuses: DataStatus[] = [
-    ...permits.map((p) => p.sourceStatus),
-    ...poiResults.map((r) => r.poi.status),
-  ];
+  const dataStatuses: DataStatus[] = [...permits.map((p) => p.sourceStatus), ...poiResults.map((r) => r.poi.status)];
 
   return {
+    ...baseSummary(),
     runId,
     startedAt: startedAtDate.toISOString(),
     finishedAt: finishedAtDate.toISOString(),
     durationMs: finishedAtDate.getTime() - startedAtDate.getTime(),
     options,
     range,
-    dataMode: options.forceMock ? "mock" : pickDataMode(dataStatuses),
+    dataMode: pickDataMode(dataStatuses, adapters),
+    landStatus,
+    cachedRegions: cachedViews,
+    executedRegions: executedViews,
+    skippedRegions: skippedViews,
+    nextSyncAt: earliestNextSync([...cachedViews, ...executedViews]),
     stages,
     counts,
     warnings,

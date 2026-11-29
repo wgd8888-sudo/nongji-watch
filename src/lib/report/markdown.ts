@@ -1,4 +1,4 @@
-import type { Candidate, PipelineOptions } from "../types";
+import type { Candidate, DataMode, PipelineOptions } from "../types";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "../constants";
 import { formatDateTime } from "../format";
 import { resolveDisplayName } from "../display-name";
@@ -7,7 +7,7 @@ export interface MarkdownMeta {
   generatedAt?: string;
   options?: Pick<PipelineOptions, "baseDate" | "months" | "radiusM" | "minPlatAreaM2" | "maxPlatAreaM2">;
   range?: { from: string; to: string };
-  dataMode?: "live" | "mock" | "mixed";
+  dataMode?: DataMode;
   storeName?: string;
 }
 
@@ -18,8 +18,10 @@ function cell(value: unknown): string {
 
 function modeLabel(mode?: MarkdownMeta["dataMode"]): string {
   if (mode === "live") return "실데이터";
-  if (mode === "mixed") return "실데이터+목업 혼합";
-  return "목업(샘플)";
+  if (mode === "mixed") return "일부 출처 미연동 (미조회 항목은 비움)";
+  if (mode === "mock") return "목업(테스트 전용)";
+  if (mode === "unconfigured") return "실데이터 미연동";
+  return "-";
 }
 
 /** 현장 확인·신고 정리용 Markdown 리포트 */
@@ -42,9 +44,12 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
   lines.push("> 본 리포트는 공개 데이터 교차 분석 결과로, 위반 여부를 확정하지 않습니다. 현장 확인과 관할 행정청 사실관계 확인이 필요합니다.");
   lines.push("");
 
-  if (meta.dataMode !== "live") {
+  if (meta.dataMode === "mock") {
+    lines.push("> ⚠️ 테스트 목업 실행 결과입니다. 실제 신고 자료로 사용하지 마세요.");
+    lines.push("");
+  } else if (meta.dataMode === "mixed" || meta.dataMode === "unconfigured") {
     lines.push(
-      "> ⚠️ 일부 또는 전체 데이터가 목업입니다. 실제 신고 자료로 사용하기 전에 API 키를 설정해 실데이터로 다시 실행하세요.",
+      "> ⓘ 연동되지 않은 출처는 임의 값으로 채우지 않고 비워 두었습니다(인접 농지 미조회 시 0점 처리). 리포트의 다른 항목은 실데이터입니다.",
     );
     lines.push("");
   }
@@ -89,6 +94,9 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
         candidate.poi.primaryName ? ` — ${candidate.poi.primaryName}` : ""
       }`,
     );
+    if (candidate.landStatus && candidate.landStatus !== "verified") {
+      lines.push(`- 인접 농지 조회: ${DATA_STATUS_LABEL[candidate.landStatus]} (가짜 필지 없음)`);
+    }
     lines.push("");
     lines.push("**점수 산출 근거**");
     lines.push("");

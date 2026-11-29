@@ -25,10 +25,11 @@ export const NEIGHBORHOOD_USE_KEYWORDS = ["근린생활시설"] as const;
 export const FARMLAND_JIMOK = ["전", "답", "과"] as const;
 
 export const DATA_STATUS_LABEL: Record<DataStatus, string> = {
-  verified: "지도 검증",
-  mock: "목업",
+  verified: "조회 완료",
+  mock: "목업(테스트)",
   manual_needed: "수동 확인",
   api_error: "API 오류",
+  unconfigured: "미연동",
 };
 
 export const GRADE_LABEL = {
@@ -38,6 +39,7 @@ export const GRADE_LABEL = {
 } as const;
 
 export const STAGE_LABEL: Record<string, string> = {
+  cache: "0. 시군구 24시간 캐시 확인",
   collect: "1. 수집 (건축인허가·건축물대장)",
   filter: "2. 소규모 근린생활시설 필터",
   spatial: "3. 인접 농지 공간 매칭 (PNU 1:N)",
