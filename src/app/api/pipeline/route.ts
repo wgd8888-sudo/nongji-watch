@@ -11,6 +11,7 @@ import {
 } from "@/lib/store/region-sync";
 import { createRegionSync } from "@/lib/store";
 import type { PipelineOptions, RegionSyncView } from "@/lib/types";
+import { needsFarmland } from "@/lib/enrich";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -103,12 +104,12 @@ export async function GET() {
     error = caught instanceof Error ? caught.message : "캐시 상태 조회 실패";
   }
 
+  const parcelSource = getParcelSourceInfo();
   try {
     const candidates = await createStore().list();
     storeCount = candidates.length;
-    pendingFarmland = candidates.filter(
-      (candidate) => candidate.landStatus !== "verified" && candidate.landStatus !== "unconfigured",
-    ).length;
+    // 인접 농지를 아직 실데이터로 채우지 못한 후보(수집 대기·미조회·옛 문서) 수
+    pendingFarmland = candidates.filter((candidate) => needsFarmland(candidate, parcelSource.kind)).length;
   } catch {
     storeCount = 0;
   }
@@ -119,7 +120,7 @@ export async function GET() {
       now: new Date().toISOString(),
       dataMode: getDataMode(),
       landStatus: getLandStatus(),
-      parcelSource: getParcelSourceInfo(),
+      parcelSource,
       candidateCount: storeCount,
       pendingFarmland,
       ttlHours: regionSyncTtlHours(ttlMs),

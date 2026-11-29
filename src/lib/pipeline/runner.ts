@@ -530,6 +530,8 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     }
   });
   counts.poiVerified = poiByIndex.filter((poi) => poi.status === "verified").length;
+  // POI 단계 로그는 인접 필지 조회 뒤에 남기므로, 실제 POI 소요 시간을 따로 잡아 둔다.
+  const poiDurationMs = Date.now() - poiStarted;
 
   // 3-3. 인접 필지 조회 — 팜맵·브이월드 모두 호출당 ~1초라 남은 시간 예산만큼만 동시 4개로 처리하고,
   //      못다한 후보는 "수집 대기(pending)"로 남겨 /api/enrich(인접 농지 채우기)가 이어서 채운다.
@@ -632,7 +634,7 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     poiErrors > 0 ? "partial" : "ok",
     `지도 실영업 검증 — ${counts.poiVerified}건 확인, ${poiByIndex.filter((poi) => poi.status === "manual_needed").length}건 수동 확인, ${poiErrors}건 오류`,
     poiByIndex.length,
-    poiStarted,
+    Date.now() - poiDurationMs,
     [
       `검증 소스: ${
         adapters.status.poi.providers.length > 0 ? adapters.status.poi.providers.join(", ") : adapters.poi.name
