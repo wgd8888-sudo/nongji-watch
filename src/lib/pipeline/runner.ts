@@ -345,7 +345,9 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     let lat = record.lat;
     let lng = record.lng;
 
-    if ((lat === null || lng === null) && record.address) {
+    // 목업 지오코더의 좌표를 실제 지도 검색에 쓰면 엉뚱한 500m 반경으로 조회하게 된다.
+    // 좌표는 실제 지오코딩(VWorld)이 가능할 때만 채운다.
+    if ((lat === null || lng === null) && record.address && adapters.parcels.live) {
       try {
         const point = await adapters.parcels.geocode(record.address);
         if (point) {
@@ -387,13 +389,22 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
 
   counts.withFarmland = spatialResults.filter((r) => r.farmlands.length > 0).length;  addStage(
     "spatial",
-    spatialErrors > 0 ? (spatialResults.length > 0 ? "partial" : "error") : "ok",
+    !adapters.parcels.live
+      ? "partial"
+      : spatialErrors > 0
+        ? spatialResults.length > 0
+          ? "partial"
+          : "error"
+        : "ok",
     `반경 ${options.radiusM}m 내 전·답·과 필지 매칭 — ${counts.withFarmland}/${spatialResults.length}건에 인접 농지 존재`,
     spatialResults.reduce((sum, r) => sum + r.farmlands.length, 0),
     spatialStarted,
     [
       `자기 필지(동일 PNU) 제외 적용`,
       `지목 필터: 전·답·과`,
+      ...(!adapters.parcels.live
+        ? ["VWORLD_API_KEY 미설정 — 목업 필지로 매칭한 참고값(현장 확인 필요)"]
+        : []),
       ...(spatialErrors > 0 ? [`조회 실패 ${spatialErrors}건 — 수동 확인 필요`] : []),
     ],
   );
