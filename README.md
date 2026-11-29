@@ -56,6 +56,8 @@ https://nongji-check.vercel.app/?lat=36.939&lng=127.690
 - 진천·음성 외 시군구는 법정동 코드를 공공데이터포털 `StanReginCd`(법정동코드 조회)로 받아 오고(메모리 캐시),
   조회가 안 되면 표준 코드 슬롯 추정으로 동작을 이어 갑니다.
 - Vercel Hobby 함수 60초 제한 때문에 한 번 실행에 **2~3개 시군구 이하**를 권장합니다(화면에 안내 표시).
+- 좌표 표는 `python3 scripts/build-sigungu-coords.py <경계 기준일 YYYYMMDD>`로 다시 만들 수 있습니다
+  (법정동코드 전체자료 + 공개 시군구 경계 폴리곤에서 산출).
 
 ## 화면
 
