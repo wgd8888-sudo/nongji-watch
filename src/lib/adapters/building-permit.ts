@@ -4,7 +4,8 @@ import { fetchText, RateLimiter } from "../http";
 import { parseDataGoKrItems } from "../publicdata";
 import { parseKoreanAddress, normalizeJibun } from "../address";
 import { buildPnu, normalizePnu, parseJibun } from "../pnu";
-import { legalDongCode as makeLegalDongCode, resolveLegalDongs } from "../config/bjdong";
+import { legalDongCode as makeLegalDongCode } from "../config/bjdong";
+import { resolveLegalDongsAsync } from "../config/bjdong-dynamic";
 import { mapWithConcurrency } from "../async";
 import type {
   BuildingCollectResult,
@@ -255,9 +256,15 @@ export class DataGoKrBuildingSource implements BuildingSource {
     let skippedDongs = 0;
 
     for (const region of context.regions) {
-      const { dongs, estimated } = resolveLegalDongs(region.sigunguCd);
+      // 진천·음성은 정적 목록, 그 외 시군구는 공공데이터포털 법정동코드 조회로 채운다.
+      const { dongs, estimated, source, note } = await resolveLegalDongsAsync(region.sigunguCd, {
+        apiKey: this.apiKey,
+        searchName: [region.sido, region.name].filter(Boolean).join(" "),
+      });
       if (estimated) {
-        messages.push(`${region.name}: 읍·면·동 코드 목록이 없어 표준 코드 슬롯으로 조회`);
+        messages.push(`${region.name}: ${note ?? "읍·면·동 코드 목록이 없어 표준 코드 슬롯으로 조회"}`);
+      } else if (source === "publicdata") {
+        details.push(`${region.name}: ${note ?? `법정동 ${dongs.length}곳 동적 조회`}`);
       }
 
       const results = await mapWithConcurrency(dongs, concurrency, async (dong) => {
@@ -300,7 +307,9 @@ export class DataGoKrBuildingSource implements BuildingSource {
         .join(", ");
 
       details.push(
-        `${region.name} 읍·면·리 ${dongs.length}곳 조회${estimated ? " (코드 추정)" : ""} — ${
+        `${region.name} 읍·면·리 ${dongs.length}곳 조회${
+          estimated ? " (코드 추정)" : source === "publicdata" ? " (법정동 동적 조회)" : ""
+        } — ${
           regionCollected > 0            ? `${dongs.filter((d) => !d.parent).length}개 읍·면 / 리 ${perDong.length}곳에서 수집`
             : "수집 0건"
         }${parentSummary ? ` (${parentSummary})` : ""}`,

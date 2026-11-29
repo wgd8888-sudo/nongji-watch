@@ -8,6 +8,7 @@ import { Spinner } from "./ui";
 import { STAGE_LABEL } from "@/lib/constants";
 import { todayISO } from "@/lib/config/options";
 import { formatDateTime } from "@/lib/format";
+import { NearbyRegionPicker } from "./NearbyRegionPicker";
 
 interface EnvItem {
   key: string;
@@ -46,6 +47,8 @@ export function PipelineRunner() {
   const [maxPyeong, setMaxPyeong] = useState(200);
   const [radiusM, setRadiusM] = useState(30);
   const [regionCodes, setRegionCodes] = useState<string[]>([]);
+  /** 설정 목록 밖에서 위치·인근으로 고른 지역 (칩 표시용) */
+  const [extraRegions, setExtraRegions] = useState<{ code: string; name: string; sido?: string }[]>([]);
   const [forceMock, setForceMock] = useState(false);
   const [running, setRunning] = useState(false);
   const [summary, setSummary] = useState<RunSummary | null>(null);
@@ -95,6 +98,14 @@ export function PipelineRunner() {
       setRunning(false);
     }
   }, [baseDate, months, minPyeong, maxPyeong, radiusM, regionCodes, forceMock]);
+
+  // 설정 목록(진천·음성)과 위치로 고른 지역을 한 줄의 칩으로 합친다.
+  const regionChipList: { code: string; name: string; sido?: string }[] = [
+    ...(config?.regions ?? []).map((region) => ({ code: region.code, name: region.name, sido: region.sido })),
+  ];
+  for (const extra of extraRegions) {
+    if (!regionChipList.some((region) => region.code === extra.code)) regionChipList.push(extra);
+  }
 
   const toggleRegion = (code: string) => {
     setRegionCodes((prev) => (prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]));
@@ -181,7 +192,7 @@ export function PipelineRunner() {
               <div>
                 <span className="text-[11px] text-ink-faint">대상 지역</span>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {(config?.regions ?? []).map((region) => (
+                  {regionChipList.map((region) => (
                     <button
                       key={region.code}
                       type="button"
@@ -192,10 +203,27 @@ export function PipelineRunner() {
                           : "border-line text-ink-faint hover:text-ink-dim"
                       }`}
                     >
-                      {region.sido} {region.name}
+                      {region.sido ? `${region.sido} ` : ""}
+                      {region.name}
                       <span className="mono ml-1 text-[10px] opacity-60">{region.code}</span>
                     </button>
                   ))}
+                </div>
+                <div className="mt-2">
+                  <NearbyRegionPicker
+                    compact
+                    selected={regionCodes}
+                    onChange={setRegionCodes}
+                    onRegionsKnown={(list) =>
+                      setExtraRegions((prev) => {
+                        const next = [...prev];
+                        for (const item of list) {
+                          if (item.code && !next.some((r) => r.code === item.code)) next.push(item);
+                        }
+                        return next;
+                      })
+                    }
+                  />
                 </div>
               </div>
 

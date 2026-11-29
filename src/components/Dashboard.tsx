@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Candidate, Region, RunSummary } from "@/lib/types";
 import { CandidateDrawer } from "./CandidateDrawer";
+import { NearbyRegionPicker } from "./NearbyRegionPicker";
 import { EmptyState, GradeBadge, ScoreDial, Spinner, StatCard, StatusBadge } from "./ui";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { todayISO } from "@/lib/config/options";
@@ -28,6 +29,14 @@ interface ConfigResponse {
 }
 
 const DEFAULT_REGION_CODES = ["43750", "43770"];
+/** 한 번 실행에 권장하는 시군구 수 (Vercel Hobby 함수 60초 제한) */
+const RECOMMENDED_MAX_REGIONS = 3;
+
+interface RegionOption {
+  code: string;
+  name: string;
+  sido?: string;
+}
 
 export function Dashboard() {
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -49,6 +58,8 @@ export function Dashboard() {
   const [maxPyeong, setMaxPyeong] = useState(200);
   const [radiusM, setRadiusM] = useState(30);
   const [runRegions, setRunRegions] = useState<string[]>(DEFAULT_REGION_CODES);
+  /** 위치 조회로 확인된 지역 이름 (설정 목록·후보에 없는 코드도 칩으로 보여주기 위해) */
+  const [knownRegions, setKnownRegions] = useState<Record<string, RegionOption>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -157,6 +168,44 @@ export function Dashboard() {
 
   const hasMock = candidates.some((c) => c.sourceStatus === "mock" || c.poi.status === "mock");
 
+  // 지역 칩: 설정 목록 + 이미 수집된 후보의 시군구 + 위치 조회로 확인된 시군구를 합친다.
+  const regionOptions = useMemo<RegionOption[]>(() => {
+    const map = new Map<string, RegionOption>();
+    for (const region of regions) {
+      map.set(region.code, { code: region.code, name: region.name, sido: region.sido });
+    }
+    for (const candidate of candidates) {
+      if (!candidate.sigunguCode || map.has(candidate.sigunguCode)) continue;
+      map.set(candidate.sigunguCode, {
+        code: candidate.sigunguCode,
+        name: candidate.sigunguName || candidate.sigunguCode,
+      });
+    }
+    for (const region of Object.values(knownRegions)) {
+      if (!map.has(region.code)) map.set(region.code, region);
+    }
+    return [...map.values()];
+  }, [regions, candidates, knownRegions]);
+
+  // 위치로 고른 시군구는 실행 대상과 목록 필터에 함께 적용한다.
+  const handleNearbyChange = useCallback((codes: string[]) => {
+    setRunRegions(codes);
+    setRegionFilter(codes);
+  }, []);
+
+  const handleRegionsKnown = useCallback((list: RegionOption[]) => {
+    setKnownRegions((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const item of list) {
+        if (!item.code || next[item.code]) continue;
+        next[item.code] = item;
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, []);
+
   const toggle = (list: string[], value: string, setter: (next: string[]) => void) => {
     setter(list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
   };
@@ -208,10 +257,18 @@ export function Dashboard() {
       </div>
 
       <div className="panel px-4 py-4 lg:px-5">
+        <div className="mb-4 border-b border-line-soft pb-4">
+          <NearbyRegionPicker
+            selected={runRegions}
+            onChange={handleNearbyChange}
+            onRegionsKnown={handleRegionsKnown}
+            recommendedMax={RECOMMENDED_MAX_REGIONS}
+          />
+        </div>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-medium text-ink-faint">지역</span>
-            {(regions.length > 0 ? regions : []).map((region) => (
+            {regionOptions.map((region) => (
               <button
                 key={region.code}
                 type="button"
@@ -346,7 +403,7 @@ export function Dashboard() {
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[10.5px] text-ink-faint">실행 지역</span>
-            {(regions.length > 0 ? regions : []).map((region) => (
+            {regionOptions.map((region) => (
               <button
                 key={`run-${region.code}`}
                 type="button"
@@ -362,11 +419,13 @@ export function Dashboard() {
             ))}
           </div>
 
-          <span className="ml-auto text-[10.5px] text-ink-faint">기간·평수·반경은 실행 시 적용됩니다</span>
+          <span className="ml-auto text-[10.5px] text-ink-faint">
+            기간·평수·반경은 실행 시 적용 · 실행 지역 {runRegions.length}곳
+          </span>
           <button
             type="button"
             onClick={() => void runPipeline()}
-            disabled={running}
+            disabled={running || runRegions.length === 0}
             className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-[12px] font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/25 disabled:opacity-60"
           >
             {running ? <Spinner /> : <span>▶</span>}

@@ -17,7 +17,7 @@
 | 구분 | 내용 |
 | --- | --- |
 | 조회 기간 | 기준일로부터 **최근 18개월** 기본, 1~60개월 파라미터 조정 |
-| 대상 지역 | **충북 진천군(43750)·음성군(43770)** 기본, `src/lib/config/regions.ts`에 시군구 코드 추가로 확장 |
+| 대상 지역 | **접속자 위치 기반**: `📍 내 위치로 인근 시군구 찾기`(브라우저 Geolocation + 카카오 지역 판별)로 현재 시군구와 반경 40km·거리순 인근 시군구(최대 4곳)를 골라 실행. 위치 권한이 없으면 기존 **충북 진천군(43750)·음성군(43770)** 기본 유지 |
 | 소규모 필터 | 근린생활시설 1·2종 + 대지면적 **30~200평(99~661㎡)** 기본, 평 단위로 조정. 인허가 값과 건축물대장 값을 교차 확인(실행당 40건 상한) |
 | 인접 농지 | VWorld 연속지적도 기준 반경 **25~30m**(기본 30m) 내 `전`·`답`·`과`, **상가 필지(동일 PNU) 제외** |
 | 지도 검증 | 네이버(NAVER API HUB / 기존 개발자센터)·카카오·구글 Places 교차 검증, 재시도·호출 간격·타임아웃 |
@@ -34,6 +34,25 @@
 > 공공데이터포털 초당 요청 제한(429)을 넘지 않도록 슬롯 예약형 리미터를 쓰고, 실패한 곳은 한 번 더 시도합니다.
 > 수집 예산 28초·전체 예산 50초(`PIPELINE_TIME_BUDGET_MS`)로 끊어 Vercel Hobby(함수 60초)에서 504가 나지 않게 했습니다.
 > 파이프라인 실행 API는 `POST /api/pipeline` 과 `POST /api/pipeline/run` 두 경로를 모두 지원합니다.
+
+### 위치 기반 인근 시군구
+
+```bash
+# 접속자 좌표 → 현재 시군구 + 인근 시군구(중심까지 거리, 반경 40km·최대 4곳)
+GET /api/regions/nearby?lat=36.939&lng=127.690
+# → current: 음성군(43770) / nearby: 증평군 18.4km · 충주시 20.1km · 괴산군 22.2km · 진천군 23.5km
+
+# 시군구 코드 → 파이프라인이 순회할 법정동 목록 (읽기 전용, 진단용)
+GET /api/regions/lawdongs?code=43745
+```
+
+- 전국 시군구 269곳(기초자치단체 + 일반구)의 5자리 코드·이름·중심 좌표를 `src/lib/config/sigungu-coords.ts`에 담았습니다.
+  코드·이름은 행정안전부 법정동코드 전체자료, 좌표는 공개 시군구 경계 폴리곤의 면적중심(WGS84)에서 산출했습니다(임의 좌표 없음).
+- 현재 시군구는 카카오 로컬 `coord2regioncode`(법정동 우선)로 판별하며, 키가 없거나 호출이 실패하면 가장 가까운 중심으로 추정합니다.
+  위치 좌표는 조회에만 쓰고 저장하지 않습니다. 거리는 시군구 **중심점**까지 직선거리(근사)입니다.
+- 진천·음성 외 시군구는 법정동 코드를 공공데이터포털 `StanReginCd`(법정동코드 조회)로 받아 오고(메모리 캐시),
+  조회가 안 되면 표준 코드 슬롯 추정으로 동작을 이어 갑니다.
+- Vercel Hobby 함수 60초 제한 때문에 한 번 실행에 **2~3개 시군구 이하**를 권장합니다(화면에 안내 표시).
 
 ## 화면
 
@@ -54,7 +73,7 @@ API 키를 하나도 설정하지 않아도 **목업 모드**로 전체 파이�
 
 ```bash
 npm run typecheck    # tsc --noEmit
-npm test             # vitest (52 tests)
+npm test             # vitest (111 tests)
 npm run build        # 프로덕션 빌드
 npm start            # 프로덕션 서버
 ```
@@ -130,6 +149,8 @@ src/
     api/
       pipeline/route.ts       POST 실행
       candidates/route.ts     GET 목록 · DELETE 초기화
+      regions/nearby/route.ts GET 좌표 → 현재·인근 시군구
+      regions/lawdongs/route.ts GET 시군구 → 법정동 코드 목록
       export/route.ts         CSV/Markdown 다운로드
       config/route.ts         연동 상태·지역·기본값
   components/                 Dashboard · ReportsView · PipelineRunner · CandidateDrawer · UI
@@ -138,7 +159,7 @@ src/
       building-permit.ts      건축HUB 인허가·건축물대장
       land-vworld.ts          VWorld 연속지적도·지오코딩
       poi/{naver,kakao,google}.ts
-    config/                   지역·옵션·환경변수 상태
+    config/                   지역·옵션·환경변수 상태 (sigungu-coords: 전국 시군구 269곳 좌표, bjdong-dynamic: 법정동 동적 조회)
     mock/                     결정적 목업 데이터
     pipeline/runner.ts        6단계 오케스트레이션
     store/                    Firestore REST · 로컬 JSON · UPSERT 병합
@@ -160,6 +181,8 @@ src/
 - 대표 상호 우선순위(인허가 → 지도 POI)와 상호 유무 필터, 지도 상호 검색
 - 파이프라인 통합(목업): 6단계 기록, 필터·기간·반경, 2회 실행 중복 없음
 - 네이버 POI: NAVER API HUB/기존 엔드포인트·헤더, 좌표계 처리
+- 전국 시군구 269곳 코드·중심 좌표 정합성, 인근 시군구 거리순 선별(반경·개수·대한민국 밖 좌표)
+- 카카오 좌표→시군구 판별(법정동 우선·행정동 대체·키 없음), 법정동 동적 조회(정적 우선·캐시·실패 시 추정)
 
 ## 데이터 출처
 

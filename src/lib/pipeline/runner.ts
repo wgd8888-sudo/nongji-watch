@@ -16,7 +16,7 @@ import { ensurePnu } from "../pnu";
 import { scoreCandidate } from "../scoring";
 import { createStore } from "../store";
 import { LocalJsonStore } from "../store/local";
-import { findRegion } from "../config/regions";
+import { ensureRegion } from "../config/regions";
 import { mapWithConcurrency } from "../async";
 import type { BuildingRecord, PoiSummary } from "../types";
 
@@ -87,7 +87,7 @@ function buildCandidate(params: {
   nowISO: string;
 }): Candidate {
   const { record, farmlands, poi, runId, nowISO } = params;
-  const sigunguName = findRegion(record.sigunguCode)?.name ?? "";
+  const sigunguName = record.sigunguCode ? ensureRegion(record.sigunguCode).name : "";
   const pnu = ensurePnu(record);
   const id = pnu ?? `rec-${record.sigunguCode || "00000"}-${record.sourceId}`;
   const platAreaPyeong = m2ToPyeong(record.platAreaM2);
@@ -200,18 +200,9 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     });
   };
 
-  // 설정에 없는 시군구 코드도 코드 그대로 조회할 수 있게 최소 Region으로 보완한다.
+  // 설정에 없는 시군구 코드도 전국 시군구 표에서 이름·좌표를 채워 그대로 조회한다(위치 기반 인근 시군구 실행).
   const context: CollectContext = {
-    regions: options.regionCodes.map(
-      (code) =>
-        findRegion(code) ?? {
-          code,
-          name: code,
-          sido: "",
-          sigunguCd: code,
-          active: true,
-        },
-    ),
+    regions: options.regionCodes.map((code) => ensureRegion(code)),
     range,
     forceMock: options.forceMock,
     log: (message) => warnings.push(message),
