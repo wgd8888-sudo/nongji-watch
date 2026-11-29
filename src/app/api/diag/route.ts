@@ -43,6 +43,19 @@ export async function GET(request: Request) {
       totalCount: parseXmlValue(text, "totalCount"),
       itemCount: items.length,
       firstItem: items[0] ?? null,
+      items: items.slice(0, 40).map((item) => ({
+        bjdongCd: item.bjdongCd,
+        platGbCd: item.platGbCd,
+        platPlc: item.platPlc,
+        bun: item.bun,
+        ji: item.ji,
+        bldNm: item.bldNm,
+        mainPurpsCdNm: item.mainPurpsCdNm,
+        archPmsDay: item.archPmsDay,
+        useAprDay: item.useAprDay,
+        crtnDay: item.crtnDay,
+        platArea: item.platArea,
+      })),
       sample: text.replace(/\s+/g, " ").slice(0, 700),
     });
   } catch (error) {
