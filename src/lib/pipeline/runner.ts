@@ -10,6 +10,7 @@ import type {
 } from "../types";
 import { normalizeOptions } from "../config/options";
 import { NO_BUILDING_NAME } from "../constants";
+import { compareCandidatePriority } from "../priority";
 import { resolveDateRange, isWithinRange, formatISODate } from "../date-range";
 import { createAdapters, type AdapterBundle } from "../adapters";
 import type { CollectContext } from "../adapters/types";
@@ -658,7 +659,8 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
       nowISO,
     }),
   );
-  candidates.sort((a, b) => b.score.score - a.score.score);
+  // 정렬: 실영업 검증 + 차량유입 높은 업종 → 검증 일반 업종 → 수동 확인 (lib/priority.ts)
+  candidates.sort(compareCandidatePriority);
   counts.scored = candidates.length;
 
   const highCount = candidates.filter((c) => c.score.grade === "high").length;
@@ -669,7 +671,10 @@ export async function runPipeline(rawOptions: Partial<PipelineOptions>, deps: Ru
     `후보 ${candidates.length}건 스코어링 — 우선 확인 ${highCount}건 / 검토 ${mediumCount}건`,
     candidates.length,
     scoreStarted,
-    ["가중치: 지도 매칭 30 · 밀도 25 · 인접 필지 25 · 전 포함 20"],
+    [
+      "가중치: 지도 매칭 30 · 밀도 25 · 인접 필지 25 · 전 포함 20",
+      "정렬: 검증+차량유입 높은 업종 → 검증 일반 업종 → 수동 확인(차량유입 높음 +20 · 보통 +8)",
+    ],
   );
 
   // ── 6. UPSERT 저장 ───────────────────────────────────────

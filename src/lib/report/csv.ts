@@ -1,11 +1,16 @@
 import type { Candidate } from "../types";
 import { GRADE_LABEL, DATA_STATUS_LABEL, LAND_SOURCE_LABEL } from "../constants";
 import { resolveDisplayName } from "../display-name";
+import { VEHICLE_TIER_TEXT, priorityGroupOf, priorityReasonOf, vehicleProfileOf } from "../priority";
 
 export const CSV_COLUMNS = [
   "순번",
   "등급",
   "점수",
+  "차량유입",
+  "차량유입업종",
+  "정렬단계",
+  "정렬근거",
   "시군구",
   "법정동",
   "지번",
@@ -44,10 +49,16 @@ export function escapeCsvCell(value: unknown): string {
 }
 
 export function candidateToRow(candidate: Candidate, index: number): string[] {
+  const vehicle = vehicleProfileOf(candidate);
+  const group = priorityGroupOf(candidate);
   return [
     String(index + 1),
     GRADE_LABEL[candidate.score.grade],
     String(candidate.score.score),
+    VEHICLE_TIER_TEXT[vehicle.tier],
+    vehicle.sector ?? "",
+    `${group + 1}단계`,
+    priorityReasonOf(candidate),
     candidate.sigunguName,
     candidate.legalDongName,
     candidate.jibun,

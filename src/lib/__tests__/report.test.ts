@@ -96,6 +96,35 @@ describe("CSV 내보내기", () => {
     expect(buildCsv([], { bom: false })).toBe(CSV_COLUMNS.join(","));
   });
 
+  it("차량유입·정렬근거를 CSV 칸으로 내보낸다", () => {
+    const row = candidateToRow(candidate(), 0);
+    expect(row).toHaveLength(CSV_COLUMNS.length);
+    expect(row[CSV_COLUMNS.indexOf("차량유입")]).toBe("높음");
+    expect(row[CSV_COLUMNS.indexOf("차량유입업종")]).toBe("카페·베이커리");
+    expect(row[CSV_COLUMNS.indexOf("정렬단계")]).toBe("1단계");
+    expect(row[CSV_COLUMNS.indexOf("정렬근거")]).toContain("차량유입 높음");
+
+    const manualRow = candidateToRow(
+      candidate({
+        buildingName: NO_BUILDING_NAME,
+        detailUseName: null,
+        mainUseName: "제1종근린생활시설",
+        poi: {
+          status: "manual_needed",
+          matchedCount: 0,
+          respondedCount: 1,
+          primaryName: null,
+          primaryCategory: null,
+          providers: [],
+          checkedAt: "2026-11-29T00:00:00.000Z",
+        },
+      }),
+      0,
+    );
+    expect(manualRow[CSV_COLUMNS.indexOf("정렬단계")]).toBe("3단계");
+    expect(manualRow[CSV_COLUMNS.indexOf("차량유입")]).toBe("미판정");
+  });
+
   it("상호가 없는 건은 대표상호 칸에 지도 POI 상호를 넣는다", () => {
     const row = candidateToRow(
       candidate({
@@ -136,6 +165,15 @@ describe("Markdown 리포트", () => {
     expect(md).toContain("4375025000104130001");
     expect(md).toContain("## 유의사항");
     expect(md).not.toContain("⚠️ 일부 또는 전체 데이터가 목업입니다");
+  });
+
+  it("차량 유입과 정렬 기준을 리포트에 적는다", () => {
+    const md = buildMarkdownReport([candidate()], { dataMode: "live" });
+    expect(md).toContain("정렬: ① 실영업 검증 + 차량유입 높은 업종");
+    expect(md).toContain("| 차량 유입 |");
+    expect(md).toContain("🚗 차량유입 높음");
+    expect(md).toContain("- 차량 유입: 🚗 차량유입 높음 · 카페·베이커리 (정렬 가중 +20)");
+    expect(md).toContain("- 정렬 단계: ① 검증 + 차량유입 높음");
   });
 
   it("목업 데이터면 경고 문구를 넣는다", () => {

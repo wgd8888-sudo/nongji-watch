@@ -47,6 +47,7 @@ export class MapPoiVerifier implements PoiVerifier {
       respondedCount: responded.length,
       primaryName: verified[0]?.matchedName ?? null,
       primaryCategory: verified[0]?.category ?? null,
+      primaryCategoryGroupCode: verified[0]?.categoryGroupCode ?? null,
       providers: results,
       checkedAt,
     };

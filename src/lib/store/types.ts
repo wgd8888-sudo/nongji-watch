@@ -1,4 +1,5 @@
 import type { Candidate, UpsertResult } from "../types";
+import { compareCandidatePriority } from "../priority";
 
 export interface UpsertOptions {
   /** false 면 누적 수집 횟수(seenCount)를 늘리지 않는다 — 인접 농지만 보강하는 갱신에 사용 */
@@ -30,9 +31,6 @@ export function mergeCandidate(
 }
 
 export function sortCandidates(candidates: Candidate[]): Candidate[] {
-  return [...candidates].sort((a, b) => {
-    if (b.score.score !== a.score.score) return b.score.score - a.score.score;
-    if (b.farmlandStats.total !== a.farmlandStats.total) return b.farmlandStats.total - a.farmlandStats.total;
-    return a.lastSeenAt < b.lastSeenAt ? 1 : -1;
-  });
+  // 기본 정렬: 실영업 검증 + 차량유입 높은 업종 → 검증 일반 업종 → 수동 확인 (lib/priority.ts)
+  return [...candidates].sort(compareCandidatePriority);
 }

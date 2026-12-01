@@ -2,6 +2,13 @@ import type { Candidate, DataMode, PipelineOptions } from "../types";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "../constants";
 import { formatDateTime } from "../format";
 import { resolveDisplayName } from "../display-name";
+import {
+  PRIORITY_GROUP_LABEL,
+  PRIORITY_GROUP_ORDER_NOTE,
+  VEHICLE_TIER_LABEL,
+  priorityGroupOf,
+  vehicleProfileOf,
+} from "../priority";
 
 export interface MarkdownMeta {
   generatedAt?: string;
@@ -40,6 +47,7 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
   }
   lines.push(`- 데이터 모드: ${modeLabel(meta.dataMode)}`);
   lines.push(`- 후보 수: ${candidates.length}건`);
+  lines.push(`- ${PRIORITY_GROUP_ORDER_NOTE} (동일 단계는 점수·인접 필지 순)`);
   const landSources = new Set(candidates.map((candidate) => candidate.landSource).filter(Boolean));
   if (landSources.has("farmmap")) {
     lines.push("- 인접 농지 출처: 팜맵 판독 (2020~2022년 항공영상 기준 경작 판독 — 지적공부상 지목이 아님)");
@@ -64,8 +72,8 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
 
   lines.push("## 요약");
   lines.push("");
-  lines.push("| # | 등급 | 점수 | 시군구 | 지번 | 상호 | 대지(㎡) | 인접 농지 | 지도 검증 |");
-  lines.push("|---:|---|---:|---|---|---|---:|---|---|");
+  lines.push("| # | 등급 | 점수 | 시군구 | 지번 | 상호 | 대지(㎡) | 인접 농지 | 지도 검증 | 차량 유입 |");
+  lines.push("|---:|---|---:|---|---|---|---:|---|---|---|");
   candidates.forEach((candidate, index) => {
     lines.push(
       `| ${index + 1} | ${GRADE_LABEL[candidate.score.grade]} | ${candidate.score.score} | ${cell(
@@ -76,7 +84,7 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
           : `${candidate.farmlandStats.total}필지 (전 ${candidate.farmlandStats.jeon}/답 ${candidate.farmlandStats.dap}/과 ${candidate.farmlandStats.gwa})`
       } | ${
         DATA_STATUS_LABEL[candidate.poi.status]
-      } |`,
+      } | ${cell(VEHICLE_TIER_LABEL[vehicleProfileOf(candidate).tier])} |`,
     );
   });
   lines.push("");
@@ -104,6 +112,13 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
         candidate.poi.primaryName ? ` — ${candidate.poi.primaryName}` : ""
       }`,
     );
+    const vehicle = vehicleProfileOf(candidate);
+    lines.push(
+      `- 차량 유입: ${VEHICLE_TIER_LABEL[vehicle.tier]}${vehicle.sector ? ` · ${vehicle.sector}` : ""}${
+        priorityGroupOf(candidate) === 2 ? "" : ` (정렬 가중 +${vehicle.weight})`
+      }`,
+    );
+    lines.push(`- 정렬 단계: ${PRIORITY_GROUP_LABEL[priorityGroupOf(candidate)]}`);
     if (candidate.landStatus && candidate.landStatus !== "verified") {
       lines.push(`- 인접 농지 조회: ${DATA_STATUS_LABEL[candidate.landStatus]} (가짜 필지 없음)`);
     }

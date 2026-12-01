@@ -3,10 +3,11 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import type { Candidate } from "@/lib/types";
-import { GradeBadge, Progress, SectionLabel, StatusBadge } from "./ui";
+import { GradeBadge, Progress, SectionLabel, StatusBadge, VehicleBadge } from "./ui";
 import { DATA_STATUS_LABEL, GRADE_LABEL, LAND_SOURCE_LABEL } from "@/lib/constants";
 import { resolveDisplayName } from "@/lib/display-name";
 import { formatDateTime, formatNumber } from "@/lib/format";
+import { PRIORITY_GROUP_LABEL, priorityGroupOf, priorityIndexOf, priorityReasonOf, vehicleProfileOf } from "@/lib/priority";
 
 export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate | null; onClose: () => void }) {
   useEffect(() => {
@@ -26,6 +27,8 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
 
   const density = candidate.platAreaM2 > 0 ? candidate.totalFloorAreaM2 / candidate.platAreaM2 : 0;
   const display = resolveDisplayName(candidate);
+  const vehicle = vehicleProfileOf(candidate);
+  const group = priorityGroupOf(candidate);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -125,6 +128,43 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                 <dd className="mono mt-0.5 text-ink">지상 {candidate.floorCount}층</dd>
               </div>
             </dl>
+          </section>
+
+          <section>
+            <div className="flex items-center justify-between">
+              <SectionLabel>현장 확인 우선순위</SectionLabel>
+              <VehicleBadge tier={vehicle.tier} sector={vehicle.sector} />
+            </div>
+            <div className="panel-soft mt-3 space-y-2 px-3.5 py-3 text-[12px]">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-ink-dim">정렬 단계</span>
+                <span className="font-medium text-ink">{PRIORITY_GROUP_LABEL[group]}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-ink-dim">차량 유입 업종</span>
+                <span className="text-right text-ink">
+                  {vehicle.sector ?? "업종 문구 없음"}
+                  {group === 2 ? <span className="text-ink-faint"> (가중 없음)</span> : ` (가중 +${vehicle.weight})`}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-ink-dim">정렬 지수</span>
+                <span className="mono text-ink">
+                  {candidate.score.score} + {group === 2 ? 0 : vehicle.weight} = {priorityIndexOf(candidate)}
+                </span>
+              </div>
+              {vehicle.evidence ? (
+                <p className="border-t border-line-soft pt-2 text-[11px] leading-relaxed text-ink-faint">
+                  판정 근거: {vehicle.evidence}
+                </p>
+              ) : null}
+              <p className="text-[11px] leading-relaxed text-ink-faint">{priorityReasonOf(candidate)}</p>
+              {group === 2 ? (
+                <p className="text-[11px] leading-relaxed text-amber-200/70">
+                  지도에서 실영업이 확인되지 않아 기본 정렬에서 뒤로 밀립니다(현장 확인 필요).
+                </p>
+              ) : null}
+            </div>
           </section>
 
           <section>

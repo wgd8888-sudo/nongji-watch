@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { DataStatus } from "@/lib/types";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
+import { VEHICLE_TIER_LABEL, type VehicleTier } from "@/lib/priority";
 
 const statusStyles: Record<DataStatus, string> = {
   verified: "bg-emerald-500/10 text-emerald-300 border-emerald-500/30",
@@ -32,6 +33,37 @@ export function GradeBadge({ grade }: { grade: "high" | "medium" | "low" }) {
   return (
     <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${gradeStyles[grade]}`}>
       {GRADE_LABEL[grade]}
+    </span>
+  );
+}
+
+const vehicleStyles: Record<VehicleTier, string> = {
+  high: "bg-rose-500/12 text-rose-300 border-rose-500/30",
+  medium: "bg-sky-500/10 text-sky-300 border-sky-500/30",
+  low: "bg-slate-500/10 text-slate-300 border-slate-500/30",
+  unknown: "bg-white/[0.03] text-ink-faint border-line",
+};
+
+/** 차량 유입 배지 — 마우스를 올리면 판정 근거(업종)가 보인다. */
+export function VehicleBadge({
+  tier,
+  sector,
+  title,
+  compact = false,
+}: {
+  tier: VehicleTier;
+  sector?: string | null;
+  title?: string;
+  compact?: boolean;
+}) {
+  const label = compact ? VEHICLE_TIER_LABEL[tier].replace("🚗 ", "") : VEHICLE_TIER_LABEL[tier];
+  return (
+    <span
+      title={title ?? (sector ? `차량 유입 판정 근거: ${sector}` : undefined)}
+      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${vehicleStyles[tier]}`}
+    >
+      {tier === "high" ? "🚗" : null}
+      {label}
     </span>
   );
 }

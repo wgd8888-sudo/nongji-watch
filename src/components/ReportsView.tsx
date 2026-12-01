@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Candidate, DataMode } from "@/lib/types";
 import { CandidateDrawer } from "./CandidateDrawer";
-import { EmptyState, GradeBadge, Spinner, StatusBadge } from "./ui";
+import { EmptyState, GradeBadge, Spinner, StatusBadge, VehicleBadge } from "./ui";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
 import { NAME_FILTER_LABEL, matchesNameFilter, resolveDisplayName, type NameFilter } from "@/lib/display-name";
+import { PRIORITY_GROUP_LABEL, PRIORITY_GROUP_ORDER_NOTE, priorityGroupOf, priorityReasonOf, sortCandidatesByPriority, vehicleProfileOf } from "@/lib/priority";
 
 interface CandidatesResponse {
   candidates: Candidate[];
@@ -59,12 +60,14 @@ export function ReportsView() {
 
   const filtered = useMemo(
     () =>
-      candidates.filter((candidate) => {
-        if (grade !== "all" && candidate.score.grade !== grade) return false;
-        if (region !== "all" && candidate.sigunguCode !== region) return false;
-        if (!matchesNameFilter(candidate, name)) return false;
-        return true;
-      }),
+      sortCandidatesByPriority(
+        candidates.filter((candidate) => {
+          if (grade !== "all" && candidate.score.grade !== grade) return false;
+          if (region !== "all" && candidate.sigunguCode !== region) return false;
+          if (!matchesNameFilter(candidate, name)) return false;
+          return true;
+        }),
+      ),
     [candidates, grade, region, name],
   );
 
@@ -220,6 +223,7 @@ export function ReportsView() {
               <p className="mt-1 text-[11.5px] text-ink-faint">
                 생성 {formatDateTime(generatedAt)} · 후보 {filtered.length}건 · 인접 필지 {totalFarmland}건
               </p>
+              <p className="mt-0.5 text-[10.5px] text-ink-faint">{PRIORITY_GROUP_ORDER_NOTE}</p>
             </div>
             <div className="text-[11px] text-ink-faint">
               {grade === "all" ? "전체 등급" : GRADE_LABEL[grade as "high" | "medium" | "low"]} ·{" "}
@@ -240,7 +244,7 @@ export function ReportsView() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1100px] border-collapse text-[12px]">
+            <table className="w-full min-w-[1200px] border-collapse text-[12px]">
               <thead>
                 <tr className="border-b border-line bg-white/[0.02] text-[10.5px] text-ink-faint">
                   <th className="px-3 py-2.5 text-left font-medium">#</th>
@@ -256,6 +260,9 @@ export function ReportsView() {
                   <th className="px-2 py-2.5 text-right font-medium">연면적(㎡)</th>
                   <th className="px-3 py-2.5 text-center font-medium">인접(전/답/과)</th>
                   <th className="px-2 py-2.5 text-center font-medium">지도</th>
+                  <th className="px-2 py-2.5 text-left font-medium" title={PRIORITY_GROUP_ORDER_NOTE}>
+                    차량 유입
+                  </th>
                   <th className="px-2 py-2.5 text-left font-medium">PNU</th>
                 </tr>
               </thead>
@@ -319,6 +326,21 @@ export function ReportsView() {
                     <td className="px-2 py-2.5 text-center">
                       <StatusBadge status={candidate.poi.status} />
                     </td>
+                    <td className="px-2 py-2.5">
+                      {(() => {
+                        const vehicle = vehicleProfileOf(candidate);
+                        return (
+                          <VehicleBadge
+                            tier={vehicle.tier}
+                            sector={vehicle.sector}
+                            compact
+                            title={`${PRIORITY_GROUP_LABEL[priorityGroupOf(candidate)]} · ${priorityReasonOf(candidate)}${
+                              vehicle.evidence ? ` · 근거: ${vehicle.evidence}` : ""
+                            }`}
+                          />
+                        );
+                      })()}
+                    </td>
                     <td className="mono px-2 py-2.5 text-[10.5px] text-ink-faint">{candidate.pnu ?? "-"}</td>
                   </tr>
                 ))}
@@ -334,7 +356,8 @@ export function ReportsView() {
             ? " 인접 농지는 팜맵 판독(2020~2022년 항공영상 기준 경작 판독)이며 지적공부상 지목이 아닙니다."
             : ""}
           상호는 인허가 상호를 우선 쓰되, 인허가 상호가 없으면 지도 POI에서 확인된 상호를 대신 표시합니다(지도 상호 표시).
-          지도 검증이 &lsquo;{DATA_STATUS_LABEL.manual_needed}&rsquo;인 후보는 지도 미등록 사업장일 수 있어 현장 확인이 필요합니다.
+          지도 검증이 &lsquo;{DATA_STATUS_LABEL.manual_needed}&rsquo;인 후보는 지도 미등록 사업장일 수 있어 현장 확인이 필요합니다
+          &mdash; 정렬에서는 차량유입이 높은 검증 업종 다음, 수동 확인 단계(③)로 묶어 뒤에 배치합니다.
           신고 전 관할 시군구청 농지 담당 부서에서 지목·이용 현황을 확인하세요.
         </div>
       </div>

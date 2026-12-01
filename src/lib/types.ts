@@ -104,6 +104,8 @@ export interface PoiProviderResult {
   matchedName: string | null;
   /** 업종/카테고리 */
   category: string | null;
+  /** 카카오 카테고리 그룹 코드 (CE7 카페, FD6 음식점 …) — 제공자가 주지 않거나 옛 문서면 없음 */
+  categoryGroupCode?: string | null;
   /** 도로명/지번 주소 */
   address: string | null;
   /** 상가 필지로부터 거리 m (제공자가 주지 않으면 계산값 또는 null) */
@@ -126,6 +128,8 @@ export interface PoiSummary {
   primaryName: string | null;
   /** 대표 업종 */
   primaryCategory: string | null;
+  /** 대표 업종의 카카오 그룹 코드 (없으면 상호·업종 문구로 차량 유입을 판정) */
+  primaryCategoryGroupCode?: string | null;
   providers: PoiProviderResult[];
   checkedAt: string;
   /** 종합 메시지 (미연동·일부 실패 등) */

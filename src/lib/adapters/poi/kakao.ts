@@ -7,6 +7,7 @@ import { decidePoiMatch, pickMatchingAddress } from "./name-match";
 interface KakaoDocument {
   place_name: string;
   category_name: string;
+  category_group_code?: string;
   address_name: string;
   road_address_name: string;
   x: string;
@@ -87,6 +88,7 @@ export class KakaoPoiProvider implements PoiProviderAdapter {
         status: "verified",
         matchedName: best.doc.place_name,
         category: best.doc.category_name || null,
+        categoryGroupCode: best.doc.category_group_code || null,
         address: best.doc.road_address_name || best.doc.address_name || null,
         distanceM: best.distance !== null ? Math.round(best.distance * 10) / 10 : null,
         nameSimilarity: Math.round(best.similarity * 100) / 100,

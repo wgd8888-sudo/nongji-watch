@@ -5,10 +5,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Candidate, DataMode, DataStatus, Region, RunSummary } from "@/lib/types";
 import { CandidateDrawer } from "./CandidateDrawer";
 import { NearbyRegionPicker } from "./NearbyRegionPicker";
-import { EmptyState, GradeBadge, ScoreDial, Spinner, StatCard, StatusBadge } from "./ui";
+import { EmptyState, GradeBadge, ScoreDial, Spinner, StatCard, StatusBadge, VehicleBadge } from "./ui";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { todayISO } from "@/lib/config/options";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
+import { PRIORITY_GROUP_LABEL, PRIORITY_GROUP_ORDER_NOTE, priorityGroupOf, priorityReasonOf, vehicleProfileOf } from "@/lib/priority";
 import {
   NAME_FILTER_OPTIONS,
   candidateSearchText,
@@ -53,6 +54,8 @@ export function Dashboard() {
   const [regionFilter, setRegionFilter] = useState<string[]>([]);
   const [gradeFilter, setGradeFilter] = useState<string[]>([]);
   const [nameFilter, setNameFilter] = useState<NameFilter>("all");
+  /** 차량유입 높은 업종만 보기 (현장 확인 1순위) */
+  const [vehicleHighOnly, setVehicleHighOnly] = useState(false);
   const [query, setQuery] = useState("");
 
   const [baseDate, setBaseDate] = useState(todayISO());
@@ -176,16 +179,20 @@ export function Dashboard() {
   );
 
   const filtered = useMemo(
-    () => scoped.filter((candidate) => matchesNameFilter(candidate, nameFilter)),
-    [scoped, nameFilter],
+    () =>
+      scoped
+        .filter((candidate) => matchesNameFilter(candidate, nameFilter))
+        .filter((candidate) => !vehicleHighOnly || vehicleProfileOf(candidate).tier === "high"),
+    [scoped, nameFilter, vehicleHighOnly],
   );
 
   const stats = useMemo(() => {
     const high = filtered.filter((c) => c.score.grade === "high").length;
     const withFarm = filtered.filter((c) => c.farmlandStats.total > 0).length;
     const verified = filtered.filter((c) => c.poi.status === "verified").length;
+    const vehicleHigh = filtered.filter((c) => vehicleProfileOf(c).tier === "high").length;
     const avg = filtered.length > 0 ? Math.round(filtered.reduce((sum, c) => sum + c.score.score, 0) / filtered.length) : 0;
-    return { high, withFarm, verified, avg };
+    return { high, withFarm, verified, vehicleHigh, avg };
   }, [filtered]);
 
   const lastUpdated = useMemo(() => {
@@ -304,7 +311,7 @@ export function Dashboard() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="후보" value={`${filtered.length}건`} hint={`전체 ${candidates.length}건`} accent="brand" />
-        <StatCard label="우선 확인" value={`${stats.high}건`} hint={`평균 ${stats.avg}점`} accent="danger" />
+        <StatCard label="우선 확인" value={`${stats.high}건`} hint={`평균 ${stats.avg}점 · 🚗 높음 ${stats.vehicleHigh}건`} accent="danger" />
         <StatCard
           label="인접 농지 보유"
           value={`${stats.withFarm}건`}
@@ -383,6 +390,23 @@ export function Dashboard() {
             })}
           </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-medium text-ink-faint">차량</span>
+            <button
+              type="button"
+              onClick={() => setVehicleHighOnly((prev) => !prev)}
+              title="카페·음식점·마트·물류처럼 차량이 몰리는 업종만 모아 봅니다"
+              className={`rounded-full border px-3 py-1 text-[11.5px] transition-colors ${
+                vehicleHighOnly
+                  ? "border-rose-500/40 bg-rose-500/10 text-rose-300"
+                  : "border-line text-ink-faint hover:text-ink-dim"
+              }`}
+            >
+              🚗 차량유입 높음만
+              <span className="ml-1.5 text-[10.5px] opacity-70">{stats.vehicleHigh}</span>
+            </button>
+          </div>
+
           <div className="ml-auto flex items-center gap-2">
             <input
               value={query}
@@ -390,13 +414,14 @@ export function Dashboard() {
               placeholder="상호 · 주소 · PNU 검색"
               className="w-56 rounded-lg border border-line bg-canvas/60 px-3 py-1.5 text-[12px] text-ink outline-none placeholder:text-ink-faint focus:border-emerald-500/40"
             />
-            {(regionFilter.length > 0 || gradeFilter.length > 0 || nameFilter !== "all" || query) ? (
+            {(regionFilter.length > 0 || gradeFilter.length > 0 || nameFilter !== "all" || vehicleHighOnly || query) ? (
               <button
                 type="button"
                 onClick={() => {
                   setRegionFilter([]);
                   setGradeFilter([]);
                   setNameFilter("all");
+                  setVehicleHighOnly(false);
                   setQuery("");
                 }}
                 className="text-[11px] text-ink-faint underline-offset-2 hover:text-ink-dim hover:underline"
@@ -525,11 +550,14 @@ export function Dashboard() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] border-collapse text-[12.5px]">
+            <table className="w-full min-w-[1080px] border-collapse text-[12.5px]">
               <thead>
                 <tr className="border-b border-line bg-white/[0.02] text-[11px] text-ink-faint">
                   <th className="px-4 py-3 text-left font-medium">점수</th>
                   <th className="px-3 py-3 text-left font-medium">등급</th>
+                  <th className="px-3 py-3 text-left font-medium" title={PRIORITY_GROUP_ORDER_NOTE}>
+                    차량 유입
+                  </th>
                   <th className="px-3 py-3 text-left font-medium">상호 / 주소</th>
                   <th className="px-3 py-3 text-left font-medium">지역</th>
                   <th className="px-3 py-3 text-right font-medium">대지</th>
@@ -550,6 +578,26 @@ export function Dashboard() {
                     </td>
                     <td className="px-3 py-3">
                       <GradeBadge grade={candidate.score.grade} />
+                    </td>
+                    <td className="px-3 py-3">
+                      {(() => {
+                        const vehicle = vehicleProfileOf(candidate);
+                        const group = priorityGroupOf(candidate);
+                        return (
+                          <div className="flex flex-col items-start gap-1">
+                            <VehicleBadge
+                              tier={vehicle.tier}
+                              sector={vehicle.sector}
+                              title={`${PRIORITY_GROUP_LABEL[group]} · ${priorityReasonOf(candidate)}${
+                                vehicle.evidence ? ` · 근거: ${vehicle.evidence}` : ""
+                              }`}
+                            />
+                            {group === 2 ? (
+                              <span className="text-[10px] text-ink-faint">수동 확인</span>
+                            ) : null}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="max-w-[340px] px-3 py-3">
                       {(() => {
@@ -636,8 +684,10 @@ export function Dashboard() {
 
       <p className="text-[11px] leading-relaxed text-ink-faint">
         점수는 지도 장소 매칭 30 · 대지 대비 연면적 밀도 25 · 인접 전·답·과 필지 수 25 · 전(밭) 포함 20의 합산입니다.
-        인접 농지는 {landSourceLabel ?? "소스"} 기준이며, 판독되지 않은 후보는 인접 농지 항목이 0점 처리됩니다. 후보를
-        누르면 인접 필지 PNU와 산출 근거를 볼 수 있습니다.
+        기본 순서는 <b className="text-ink-dim">실영업 검증 + 차량유입 높은 업종(카페·음식점·마트·캠핑·세차·자재·물류)
+        → 검증된 일반 업종 → 수동 확인</b>이며, 같은 단계끼리는 점수에 차량유입 가중(높음 +20 · 보통 +8)을 더한
+        정렬 지수 · 점수 · 인접 필지 순으로 비교합니다. 인접 농지는 {landSourceLabel ?? "소스"} 기준이며, 판독되지 않은
+        후보는 인접 농지 항목이 0점 처리됩니다. 후보를 누르면 정렬 근거와 인접 필지 PNU를 볼 수 있습니다.
       </p>
 
       <CandidateDrawer candidate={selected} onClose={() => setSelected(null)} />

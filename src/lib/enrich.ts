@@ -6,6 +6,7 @@ import { scoreCandidate } from "./scoring";
 import { mapWithConcurrency } from "./async";
 import { DEFAULT_RADIUS_M } from "./constants";
 import { ensurePnu } from "./pnu";
+import { compareCandidatePriority } from "./priority";
 import type { Candidate, LandSourceKind } from "./types";
 
 /**
@@ -112,8 +113,8 @@ export async function enrichFarmlands(
       (candidate) =>
         !options.regionCodes || options.regionCodes.length === 0 || options.regionCodes.includes(candidate.sigunguCode),
     );
-  // 점수가 높은(우선 확인) 후보부터 채운다.
-  pendingAll.sort((a, b) => b.score.score - a.score.score);
+  // 현장 확인 우선순위가 높은 후보부터 채운다(검증+차량유입 높은 업종 우선).
+  pendingAll.sort(compareCandidatePriority);
   const targets = pendingAll.slice(0, options.limit ?? 200);
 
   const updated: Candidate[] = [];
