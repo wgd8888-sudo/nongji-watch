@@ -56,7 +56,7 @@ export function VehicleBadge({
   title?: string;
   compact?: boolean;
 }) {
-  const label = compact ? VEHICLE_TIER_LABEL[tier].replace("🚗 ", "") : VEHICLE_TIER_LABEL[tier];
+  const label = VEHICLE_TIER_LABEL[tier].replace("🚗 ", "");
   return (
     <span
       title={title ?? (sector ? `차량 유입 판정 근거: ${sector}` : undefined)}

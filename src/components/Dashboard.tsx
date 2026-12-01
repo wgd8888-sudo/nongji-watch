@@ -9,7 +9,7 @@ import { EmptyState, GradeBadge, ScoreDial, Spinner, StatCard, StatusBadge, Vehi
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { todayISO } from "@/lib/config/options";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
-import { PRIORITY_GROUP_LABEL, PRIORITY_GROUP_ORDER_NOTE, priorityGroupOf, priorityReasonOf, vehicleProfileOf } from "@/lib/priority";
+import { PRIORITY_GROUP_ORDER_NOTE, priorityGroupOf, priorityReasonOf, vehicleProfileOf } from "@/lib/priority";
 import {
   NAME_FILTER_OPTIONS,
   candidateSearchText,
@@ -588,7 +588,7 @@ export function Dashboard() {
                             <VehicleBadge
                               tier={vehicle.tier}
                               sector={vehicle.sector}
-                              title={`${PRIORITY_GROUP_LABEL[group]} · ${priorityReasonOf(candidate)}${
+                              title={`${priorityReasonOf(candidate)}${
                                 vehicle.evidence ? ` · 근거: ${vehicle.evidence}` : ""
                               }`}
                             />

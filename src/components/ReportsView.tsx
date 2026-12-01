@@ -7,7 +7,7 @@ import { EmptyState, GradeBadge, Spinner, StatusBadge, VehicleBadge } from "./ui
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
 import { NAME_FILTER_LABEL, matchesNameFilter, resolveDisplayName, type NameFilter } from "@/lib/display-name";
-import { PRIORITY_GROUP_LABEL, PRIORITY_GROUP_ORDER_NOTE, priorityGroupOf, priorityReasonOf, sortCandidatesByPriority, vehicleProfileOf } from "@/lib/priority";
+import { PRIORITY_GROUP_ORDER_NOTE, priorityReasonOf, sortCandidatesByPriority, vehicleProfileOf } from "@/lib/priority";
 
 interface CandidatesResponse {
   candidates: Candidate[];
@@ -334,7 +334,7 @@ export function ReportsView() {
                             tier={vehicle.tier}
                             sector={vehicle.sector}
                             compact
-                            title={`${PRIORITY_GROUP_LABEL[priorityGroupOf(candidate)]} · ${priorityReasonOf(candidate)}${
+                            title={`${priorityReasonOf(candidate)}${
                               vehicle.evidence ? ` · 근거: ${vehicle.evidence}` : ""
                             }`}
                           />
