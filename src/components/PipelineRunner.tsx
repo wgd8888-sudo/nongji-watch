@@ -9,6 +9,12 @@ import { STAGE_LABEL } from "@/lib/constants";
 import { todayISO } from "@/lib/config/options";
 import { formatDateTime } from "@/lib/format";
 import { NearbyRegionPicker } from "./NearbyRegionPicker";
+import {
+  AUTO_ENRICH_MAX_ROUNDS,
+  MANUAL_ENRICH_MAX_ROUNDS,
+  shouldAutoEnrich,
+  shouldContinueEnrich,
+} from "@/lib/enrich-auto";
 
 interface EnvItem {
   key: string;
@@ -70,9 +76,6 @@ interface EnrichResponse {
  * 인접 농지 이어 채우기 안전장치 — 라운드마다 함수 1회(최대 60초)를 쓴다.
  * 자동 실행은 파이프라인을 직접 실행했을 때만 시작하고, 라운드 수를 낮게 잡아 과도한 호출을 막는다.
  */
-const AUTO_ENRICH_MAX_ROUNDS = 12;
-const MANUAL_ENRICH_MAX_ROUNDS = 20;
-
 const dataModeLabel: Record<string, string> = {
   live: "실데이터",
   mixed: "일부 실데이터",
@@ -178,10 +181,18 @@ export function PipelineRunner() {
               })`,
           );
           const status = await loadSyncStatus();
-          if (!data.remaining || data.remaining <= 0) break;
-          // 시간 예산 안에 아무 것도 못 채웠으면 같은 요청을 반복해도 결과가 같다 — 무한 반복 방지
-          if (!data.processed) break;
-          if (!status || (status.pendingFarmland ?? 0) <= 0) break;
+          if (
+            !shouldContinueEnrich({
+              remaining: data.remaining,
+              processed: data.processed,
+              pendingAfter: status?.pendingFarmland ?? null,
+              round,
+              maxRounds,
+              stopped: enrichStopRef.current,
+            })
+          ) {
+            break;
+          }
           await new Promise((resolve) => setTimeout(resolve, 600));
         }
       } catch (err) {
@@ -223,7 +234,12 @@ export function PipelineRunner() {
       const status = await loadSyncStatus();
       // 파이프라인을 직접 실행해 새로 수집한 뒤 수집 대기 건이 남았으면, 버튼을 따로 누르지 않아도 이어서 채운다.
       // (캐시로 건너뛴 실행은 새 후보가 없으므로 자동 호출하지 않는다 — 불필요한 외부 호출 방지)
-      if (summary.executedRegions.length > 0 && (status?.pendingFarmland ?? 0) > 0) {
+      if (
+        shouldAutoEnrich({
+          executedRegionCount: summary.executedRegions.length,
+          pendingFarmland: status?.pendingFarmland,
+        })
+      ) {
         void runEnrich({ origin: "auto" });
       }
     } catch (err) {
