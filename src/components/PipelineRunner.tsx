@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DataMode, PipelineOptions, Region, RegionSyncView, RunSummary } from "@/lib/types";
 import { Badge } from "./Badge";
 import { Spinner } from "./ui";
@@ -66,6 +66,13 @@ interface EnrichResponse {
   messages?: string[];
 }
 
+/**
+ * 인접 농지 이어 채우기 안전장치 — 라운드마다 함수 1회(최대 60초)를 쓴다.
+ * 자동 실행은 파이프라인을 직접 실행했을 때만 시작하고, 라운드 수를 낮게 잡아 과도한 호출을 막는다.
+ */
+const AUTO_ENRICH_MAX_ROUNDS = 12;
+const MANUAL_ENRICH_MAX_ROUNDS = 20;
+
 const dataModeLabel: Record<string, string> = {
   live: "실데이터",
   mixed: "일부 실데이터",
@@ -99,13 +106,20 @@ export function PipelineRunner() {
   const [enriching, setEnriching] = useState(false);
   const [enrichNote, setEnrichNote] = useState<string | null>(null);
   const [enrichError, setEnrichError] = useState<string | null>(null);
+  const [enrichRound, setEnrichRound] = useState(0);
+  /** 같은 탭에서 채우기 요청이 겹치지 않게 막는 잠금 (자동·수동 공용) */
+  const enrichRunningRef = useRef(false);
+  const enrichStopRef = useRef(false);
 
-  const loadSyncStatus = useCallback(async () => {
+  const loadSyncStatus = useCallback(async (): Promise<RegionSyncStatusResponse | null> => {
     try {
       const response = await fetch("/api/pipeline", { cache: "no-store" });
-      setSyncStatus((await response.json()) as RegionSyncStatusResponse);
+      const data = (await response.json()) as RegionSyncStatusResponse;
+      setSyncStatus(data);
+      return data;
     } catch {
       // 캐시 상태는 보조 정보이므로 실패해도 실행을 막지 않는다.
+      return null;
     }
   }, []);
 
@@ -124,6 +138,64 @@ export function PipelineRunner() {
       .catch(() => undefined);
     void loadSyncStatus();
   }, [loadSyncStatus]);
+
+  /**
+   * 인접 농지 채우기 — 60초 함수 안에서 배치로 처리하고, 남은 후보가 있으면 이어서 반복 호출한다.
+   * (팜맵은 응답이 1콜 ~1초라 73건을 한 번에 채울 수 없다)
+   * origin: "auto" 면 파이프라인 실행 직후 자동으로 이어 채우는 모드(라운드 상한이 더 낮다).
+   * 사용자가 '중지'를 누르면 진행 중인 차수가 끝난 뒤 멈춘다.
+   */
+  const runEnrich = useCallback(
+    async (options: { origin?: "auto" | "manual"; regionCodes?: string[] } = {}) => {
+      if (enrichRunningRef.current) return;
+      const origin = options.origin ?? "manual";
+      const maxRounds = origin === "auto" ? AUTO_ENRICH_MAX_ROUNDS : MANUAL_ENRICH_MAX_ROUNDS;
+      enrichRunningRef.current = true;
+      enrichStopRef.current = false;
+      setEnriching(true);
+      setEnrichError(null);
+      setEnrichRound(0);
+      setEnrichNote(
+        origin === "auto" ? "파이프라인 실행으로 남은 수집 대기 후보를 자동으로 이어서 채웁니다…" : null,
+      );
+      let total = 0;
+      try {
+        for (let round = 1; round <= maxRounds; round += 1) {
+          if (enrichStopRef.current) break;
+          const response = await fetch("/api/enrich", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ regionCodes: options.regionCodes ?? [], radiusM, budgetMs: 45000 }),
+          });
+          const data = (await response.json()) as EnrichResponse;
+          if (!response.ok || !data.ok) throw new Error(data.error ?? "인접 농지 채우기 실패");
+          setEnrichRound(round);
+          total += data.processed ?? 0;
+          setEnrichNote(
+            `${origin === "auto" ? "자동 이어 채우기 · " : ""}${round}차 · 이번 ${data.processed ?? 0}건 · 누적 ${total}건 · 남음 ${data.remaining ?? 0}건` +
+              ` (인접 농지 ${data.withFarmland ?? 0}건 · 필지 ${data.parcels ?? 0}개${
+                (data.failures ?? 0) > 0 ? ` · 실패 ${data.failures}건 — 다음 차수에서 다시 시도` : ""
+              })`,
+          );
+          const status = await loadSyncStatus();
+          if (!data.remaining || data.remaining <= 0) break;
+          // 시간 예산 안에 아무 것도 못 채웠으면 같은 요청을 반복해도 결과가 같다 — 무한 반복 방지
+          if (!data.processed) break;
+          if (!status || (status.pendingFarmland ?? 0) <= 0) break;
+          await new Promise((resolve) => setTimeout(resolve, 600));
+        }
+      } catch (err) {
+        setEnrichError(err instanceof Error ? err.message : "인접 농지 채우기 실패");
+      } finally {
+        enrichRunningRef.current = false;
+        setEnriching(false);
+        if (enrichStopRef.current) {
+          setEnrichNote((prev) => `${prev ? `${prev} — ` : ""}사용자가 중지했습니다`);
+        }
+      }
+    },
+    [radiusM, loadSyncStatus],
+  );
 
   const run = useCallback(async () => {
     setRunning(true);
@@ -144,51 +216,22 @@ export function PipelineRunner() {
       });
       const data = (await response.json()) as { ok: boolean; summary?: RunSummary; error?: string };
       if (!response.ok || !data.ok || !data.summary) throw new Error(data.error ?? "실행 실패");
-      setSummary(data.summary);
+      const summary = data.summary;
+      setSummary(summary);
       const refreshed = await fetch("/api/config").then((r) => r.json());
       setConfig(refreshed);
-      await loadSyncStatus();
+      const status = await loadSyncStatus();
+      // 파이프라인을 직접 실행해 새로 수집한 뒤 수집 대기 건이 남았으면, 버튼을 따로 누르지 않아도 이어서 채운다.
+      // (캐시로 건너뛴 실행은 새 후보가 없으므로 자동 호출하지 않는다 — 불필요한 외부 호출 방지)
+      if (summary.executedRegions.length > 0 && (status?.pendingFarmland ?? 0) > 0) {
+        void runEnrich({ origin: "auto" });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "실행 실패");
     } finally {
       setRunning(false);
     }
-  }, [baseDate, months, minPyeong, maxPyeong, radiusM, regionCodes, loadSyncStatus]);
-
-  /**
-   * 인접 농지 채우기 — 60초 함수 안에서 배치로 처리하고, 남은 후보가 있으면 이어서 반복 호출한다.
-   * (팜맵은 응답이 1콜 ~1초라 73건을 한 번에 채울 수 없다)
-   */
-  const runEnrich = useCallback(async () => {
-    setEnriching(true);
-    setEnrichError(null);
-    let total = 0;
-    try {
-      for (let round = 1; round <= 8; round += 1) {
-        const response = await fetch("/api/enrich", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ regionCodes, radiusM, budgetMs: 45000 }),
-        });
-        const data = (await response.json()) as EnrichResponse;
-        if (!response.ok || !data.ok) throw new Error(data.error ?? "인접 농지 채우기 실패");
-        total += data.processed ?? 0;
-        setEnrichNote(
-          `${round}차 · 이번 ${data.processed ?? 0}건 · 누적 ${total}건 · 남음 ${data.remaining ?? 0}건` +
-            ` (인접 농지 ${data.withFarmland ?? 0}건 · 필지 ${data.parcels ?? 0}개${
-              (data.failures ?? 0) > 0 ? ` · 실패 ${data.failures}건 — 잠시 후 다시 시도` : ""
-            })`,
-        );
-        await loadSyncStatus();
-        if (!data.remaining || data.remaining <= 0) break;
-        if (!data.processed) break;
-      }
-    } catch (err) {
-      setEnrichError(err instanceof Error ? err.message : "인접 농지 채우기 실패");
-    } finally {
-      setEnriching(false);
-    }
-  }, [regionCodes, radiusM, loadSyncStatus]);
+  }, [baseDate, months, minPyeong, maxPyeong, radiusM, regionCodes, loadSyncStatus, runEnrich]);
 
   // 설정 목록(진천·음성)과 위치로 고른 지역을 한 줄의 칩으로 합친다.
   const regionChipList: { code: string; name: string; sido?: string }[] = [
@@ -406,18 +449,33 @@ export function PipelineRunner() {
             </div>
             <p className="mt-1 text-[10.5px] leading-relaxed text-ink-faint">
               팜맵은 응답이 1콜당 약 1초라 한 번의 실행(60초)에서 모든 후보의 인접 필지를 채울 수 없습니다.
-              파이프라인은 시간 안에서 채우고 나머지를 &lsquo;수집 대기&rsquo;로 남기며, 이 버튼이 45초씩 나눠 이어서
-              채우고 점수를 다시 계산합니다.
+              파이프라인은 시간 안에서 채우고 나머지를 &lsquo;수집 대기&rsquo;로 남기며, <b className="text-ink-dim">파이프라인을
+              직접 실행했을 때</b>는 남은 건을 자동으로 이어서 채웁니다(버튼을 따로 누를 필요 없음). 화면을 열기만
+              해서는 외부 호출을 하지 않습니다. 이미 채운 후보의 필지·점수는 재수집 때 지워지지 않습니다.
             </p>
-            <button
-              type="button"
-              onClick={() => void runEnrich()}
-              disabled={enriching || (syncStatus?.pendingFarmland ?? 0) === 0}
-              className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/15 px-4 py-2 text-[12.5px] font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
-            >
-              {enriching ? <Spinner /> : "⛳"} {enriching ? "인접 농지 채우는 중…" : "인접 농지 채우기"}
-            </button>
-            {enrichNote ? <p className="mt-2 text-[10.5px] text-ink-dim">{enrichNote}</p> : null}
+            <div className="mt-3 flex gap-2">
+              <button
+                type="button"
+                onClick={() => void runEnrich({ origin: "manual" })}
+                disabled={enriching || (syncStatus?.pendingFarmland ?? 0) === 0}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/15 px-4 py-2 text-[12.5px] font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
+              >
+                {enriching ? <Spinner /> : "⛳"} {enriching ? `인접 농지 채우는 중… (${enrichRound}차)` : "인접 농지 채우기"}
+              </button>
+              {enriching ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    enrichStopRef.current = true;
+                    setEnrichNote((prev) => `${prev ? `${prev}\n` : ""}현재 차수(최대 45초)가 끝나면 멈춥니다…`);
+                  }}
+                  className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[12px] font-semibold text-rose-300 hover:bg-rose-500/20"
+                >
+                  ■ 중지
+                </button>
+              ) : null}
+            </div>
+            {enrichNote ? <p className="mt-2 whitespace-pre-line text-[10.5px] text-ink-dim">{enrichNote}</p> : null}
             {enrichError ? <p className="mt-2 text-[10.5px] text-rose-300">{enrichError}</p> : null}
           </section>
 
@@ -561,8 +619,8 @@ FIREBASE_API_KEY=`}</pre>
               ) : null}
               {summary.landStatus === "pending" ? (
                 <div className="mt-2 rounded-lg border border-amber-500/25 bg-amber-500/[0.05] px-3 py-2 text-[10.5px] leading-relaxed text-amber-200/80">
-                  인접 농지: 이번 실행에서는 함수 시간 안에서 일부만 조회했습니다. <b>인접 농지 채우기</b>를 실행하면
-                  남은 후보를 이어서 채우고 점수를 다시 계산합니다.
+                  인접 농지: 이번 실행에서는 함수 시간 안에서 일부만 조회했습니다. 남은 후보는 자동으로 이어서 채우고
+                  점수를 다시 계산합니다 (이미 채워 둔 후보의 필지는 그대로 보존).
                 </div>
               ) : null}
               {summary.warnings.length > 0 ? (
