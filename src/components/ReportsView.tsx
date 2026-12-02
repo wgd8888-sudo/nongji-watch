@@ -6,8 +6,20 @@ import { CandidateDrawer } from "./CandidateDrawer";
 import { EmptyState, GradeBadge, Spinner, StatusBadge, VehicleBadge } from "./ui";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
-import { NAME_FILTER_LABEL, matchesNameFilter, resolveDisplayName, type NameFilter } from "@/lib/display-name";
-import { PRIORITY_GROUP_ORDER_NOTE, priorityReasonOf, sortCandidatesByPriority, vehicleProfileOf } from "@/lib/priority";
+import {
+  NAME_FILTER_LABEL,
+  candidateSearchText,
+  matchesNameFilter,
+  resolveDisplayName,
+  type NameFilter,
+} from "@/lib/display-name";
+import { candidateMapLinks } from "@/lib/map-links";
+import {
+  PRIORITY_GROUP_ORDER_NOTE,
+  priorityReasonOf,
+  sortCandidatesByPriority,
+  vehicleProfileOf,
+} from "@/lib/priority";
 
 interface CandidatesResponse {
   candidates: Candidate[];
@@ -23,6 +35,9 @@ export function ReportsView() {
   const [grade, setGrade] = useState<string>("all");
   const [region, setRegion] = useState<string>("all");
   const [name, setName] = useState<NameFilter>("all");
+  /** 🚗 차량유입 높은 업종만 (대시보드와 같은 기준) */
+  const [vehicleHighOnly, setVehicleHighOnly] = useState(false);
+  const [query, setQuery] = useState("");
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
   const [dataMode, setDataMode] = useState<DataMode | null>(null);
   const [landStatus, setLandStatus] = useState<"live" | "unconfigured" | null>(null);
@@ -52,6 +67,20 @@ export function ReportsView() {
       .catch(() => undefined);
   }, [load]);
 
+  // 대시보드의 '리포트 열기'가 넘겨준 필터를 이어받는다(현재 필터 그대로 내보내기).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const gradeParam = params.get("grade");
+    if (gradeParam === "high" || gradeParam === "medium" || gradeParam === "low") setGrade(gradeParam);
+    const regionParam = params.get("region")?.split(",")[0]?.trim();
+    if (regionParam) setRegion(regionParam);
+    const nameParam = params.get("name");
+    if (nameParam === "with" || nameParam === "without") setName(nameParam);
+    if (params.get("vehicle") === "high") setVehicleHighOnly(true);
+    const queryParam = params.get("q")?.trim();
+    if (queryParam) setQuery(queryParam);
+  }, []);
+
   const regions = useMemo(() => {
     const map = new Map<string, string>();
     for (const candidate of candidates) map.set(candidate.sigunguCode, candidate.sigunguName);
@@ -65,20 +94,44 @@ export function ReportsView() {
           if (grade !== "all" && candidate.score.grade !== grade) return false;
           if (region !== "all" && candidate.sigunguCode !== region) return false;
           if (!matchesNameFilter(candidate, name)) return false;
+          if (vehicleHighOnly && vehicleProfileOf(candidate).tier !== "high") return false;
+          if (query.trim() && !candidateSearchText(candidate).includes(query.trim().toLowerCase())) return false;
           return true;
         }),
       ),
-    [candidates, grade, region, name],
+    [candidates, grade, region, name, vehicleHighOnly, query],
   );
+
+  const vehicleHighCount = useMemo(() => {
+    return candidates.filter((candidate) => {
+      if (grade !== "all" && candidate.score.grade !== grade) return false;
+      if (region !== "all" && candidate.sigunguCode !== region) return false;
+      if (!matchesNameFilter(candidate, name)) return false;
+      return vehicleProfileOf(candidate).tier === "high";
+    }).length;
+  }, [candidates, grade, region, name]);
 
   const queryString = useMemo(() => {
     const params = new URLSearchParams();
     if (grade !== "all") params.set("grade", grade);
     if (region !== "all") params.set("region", region);
     if (name !== "all") params.set("name", name);
+    if (vehicleHighOnly) params.set("vehicle", "high");
+    if (query.trim()) params.set("q", query.trim());
     if (dataMode) params.set("dataMode", dataMode);
     return params.toString();
-  }, [grade, region, name, dataMode]);
+  }, [grade, region, name, vehicleHighOnly, query, dataMode]);
+
+  /** 리포트 머리말·화면에 보여 줄 현재 필터 */
+  const filterLabels = useMemo(() => {
+    const labels: string[] = [];
+    if (vehicleHighOnly) labels.push("🚗 차량유입 높음만");
+    if (grade !== "all") labels.push(GRADE_LABEL[grade as "high" | "medium" | "low"]);
+    if (region !== "all") labels.push(regions.find(([code]) => code === region)?.[1] ?? region);
+    if (name !== "all") labels.push(NAME_FILTER_LABEL[name]);
+    if (query.trim()) labels.push(`검색 "${query.trim()}"`);
+    return labels;
+  }, [vehicleHighOnly, grade, region, name, query, regions]);
 
   const buildMarkdown = useCallback(async (): Promise<string> => {
     const response = await fetch(`/api/export?format=md${queryString ? `&${queryString}` : ""}`, {
@@ -165,6 +218,24 @@ export function ReportsView() {
           </select>
           <button
             type="button"
+            onClick={() => setVehicleHighOnly((prev) => !prev)}
+            title="카페·음식점·마트·물류처럼 차량이 몰리는 업종만 모아 봅니다"
+            className={`rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors ${
+              vehicleHighOnly
+                ? "border-rose-500/40 bg-rose-500/10 text-rose-300"
+                : "border-line text-ink-dim hover:bg-white/5 hover:text-ink"
+            }`}
+          >
+            🚗 차량유입 높음만 <span className="text-[10.5px] opacity-70">{vehicleHighCount}</span>
+          </button>
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="상호 · 주소 · PNU 검색"
+            className="w-48 rounded-lg border border-line bg-panel px-3 py-1.5 text-[12px] text-ink outline-none placeholder:text-ink-faint focus:border-emerald-500/40"
+          />
+          <button
+            type="button"
             onClick={() => void download("csv")}
             disabled={downloading !== null || filtered.length === 0}
             className="inline-flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink disabled:opacity-50"
@@ -226,9 +297,10 @@ export function ReportsView() {
               <p className="mt-0.5 text-[10.5px] text-ink-faint">{PRIORITY_GROUP_ORDER_NOTE}</p>
             </div>
             <div className="text-[11px] text-ink-faint">
-              {grade === "all" ? "전체 등급" : GRADE_LABEL[grade as "high" | "medium" | "low"]} ·{" "}
-              {region === "all" ? "전체 지역" : regions.find(([code]) => code === region)?.[1] ?? region}
-              {name === "all" ? "" : ` · ${NAME_FILTER_LABEL[name]}`}
+              {filterLabels.length > 0 ? filterLabels.join(" · ") : "전체 등급 · 전체 지역"}
+              <div className="mt-0.5 text-[10.5px]">
+                현재 화면의 필터가 그대로 CSV·Markdown에 들어갑니다
+              </div>
             </div>
           </div>
         </div>
@@ -280,7 +352,41 @@ export function ReportsView() {
                     <td className="mono px-2 py-2.5 text-right font-semibold text-ink">{candidate.score.score}</td>
                     <td className="px-3 py-2.5 text-ink-dim">{candidate.sigunguName}</td>
                     <td className="px-2 py-2.5 text-ink-dim">{candidate.legalDongName}</td>
-                    <td className="mono px-2 py-2.5 text-ink">{candidate.jibun}</td>
+                    <td className="mono px-2 py-2.5 text-ink">
+                      {(() => {
+                        const links = candidateMapLinks(candidate, { name: resolveDisplayName(candidate).name });
+                        return (
+                          <div className="flex flex-col items-start gap-0.5">
+                            <a
+                              href={links.mapUrl ?? "#"}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(event) => event.stopPropagation()}
+                              className="hover:text-emerald-300 hover:underline"
+                              title="카카오맵에서 위치 보기"
+                            >
+                              {candidate.jibun}
+                            </a>
+                            {links.roadviewUrl ? (
+                              <a
+                                href={links.roadviewUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                onClick={(event) => event.stopPropagation()}
+                                className="text-[10px] font-sans text-ink-faint hover:text-emerald-300 hover:underline"
+                                title={
+                                  links.roadviewSource === "nearestFarmland"
+                                    ? "인접 필지 좌표로 카카오맵 로드뷰 열기"
+                                    : "카카오맵 로드뷰 열기"
+                                }
+                              >
+                                로드뷰
+                              </a>
+                            ) : null}
+                          </div>
+                        );
+                      })()}
+                    </td>
                     <td className="max-w-[200px] px-3 py-2.5">
                       {(() => {
                         const display = resolveDisplayName(candidate);

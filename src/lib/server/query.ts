@@ -1,5 +1,9 @@
 import type { Candidate } from "../types";
-import { candidateSearchText, matchesNameFilter, parseNameFilter, type NameFilter } from "../display-name";
+import { GRADE_LABEL, DATA_STATUS_LABEL } from "../constants";
+import { NAME_FILTER_LABEL, candidateSearchText, matchesNameFilter, parseNameFilter, type NameFilter } from "../display-name";
+import { vehicleProfileOf } from "../priority";
+import { regionLabel } from "../config/regions";
+import type { DataStatus } from "../types";
 
 export interface CandidateFilter {
   regions?: string[];
@@ -10,6 +14,8 @@ export interface CandidateFilter {
   ids?: string[];
   /** 상호 유무 필터: 전체 / 상호 있음만 / 상호 없음만 */
   name?: NameFilter;
+  /** 차량유입 필터: high = 🚗 차량유입 높음만 */
+  vehicle?: "high";
 }
 
 export function parseFilter(searchParams: URLSearchParams): CandidateFilter {
@@ -22,6 +28,7 @@ export function parseFilter(searchParams: URLSearchParams): CandidateFilter {
   const minScore = minScoreRaw !== null && minScoreRaw.trim() !== "" ? Number(minScoreRaw) : undefined;
   const query = searchParams.get("q")?.trim();
   const name = parseNameFilter(searchParams.get("name"));
+  const vehicleRaw = (searchParams.get("vehicle") ?? "").trim().toLowerCase();
 
   return {
     regions: list("region"),
@@ -31,6 +38,7 @@ export function parseFilter(searchParams: URLSearchParams): CandidateFilter {
     minScore: Number.isFinite(minScore) ? minScore : undefined,
     ids: list("id"),
     name,
+    vehicle: vehicleRaw === "high" ? "high" : undefined,
   };
 }
 
@@ -48,6 +56,9 @@ export function filterCandidates(candidates: Candidate[], filter: CandidateFilte
     if (!matchesNameFilter(candidate, filter.name)) {
       return false;
     }
+    if (filter.vehicle === "high" && vehicleProfileOf(candidate).tier !== "high") {
+      return false;
+    }
     if (filter.minScore !== undefined && candidate.score.score < filter.minScore) {
       return false;
     }
@@ -60,4 +71,43 @@ export function filterCandidates(candidates: Candidate[], filter: CandidateFilte
     }
     return true;
   });
+}
+
+/**
+ * 적용된 필터를 사람이 읽는 문구로 바꾼다.
+ * 리포트 머리말·파일 이름에 넣어, 현장에서 어떤 조건의 목록인지 바로 알 수 있게 한다.
+ */
+export function describeCandidateFilter(filter: CandidateFilter): string[] {
+  const parts: string[] = [];
+  if (filter.vehicle === "high") parts.push("🚗 차량유입 높음만");
+  if (filter.regions && filter.regions.length > 0) {
+    parts.push(`지역 ${filter.regions.map((code) => regionLabel(code)).join("·")}`);
+  }
+  if (filter.grades && filter.grades.length > 0) {
+    parts.push(
+      `등급 ${filter.grades.map((grade) => GRADE_LABEL[grade as keyof typeof GRADE_LABEL] ?? grade).join("·")}`,
+    );
+  }
+  if (filter.statuses && filter.statuses.length > 0) {
+    parts.push(
+      `지도검증 ${filter.statuses.map((status) => DATA_STATUS_LABEL[status as DataStatus] ?? status).join("·")}`,
+    );
+  }
+  if (filter.name && filter.name !== "all") parts.push(`상호 ${NAME_FILTER_LABEL[filter.name]}`);
+  if (filter.minScore !== undefined) parts.push(`최소 ${filter.minScore}점`);
+  if (filter.query) parts.push(`검색 "${filter.query}"`);
+  if (filter.ids && filter.ids.length > 0) parts.push(`선택 ${filter.ids.length}건`);
+  return parts;
+}
+
+/** 파일 이름에 쓸 짧은 필터 꼬리표 (예: 차량유입높음) */
+export function fileNameTagOf(filter: CandidateFilter): string | null {
+  const tags: string[] = [];
+  if (filter.vehicle === "high") tags.push("차량유입높음");
+  if (filter.grades && filter.grades.length === 1) {
+    const label = GRADE_LABEL[filter.grades[0] as keyof typeof GRADE_LABEL];
+    if (label) tags.push(label.replace(/\s+/g, ""));
+  }
+  if (filter.name && filter.name !== "all") tags.push(filter.name === "with" ? "상호있음" : "상호없음");
+  return tags.length > 0 ? tags.join("_") : null;
 }

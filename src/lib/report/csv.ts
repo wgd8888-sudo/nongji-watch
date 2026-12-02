@@ -1,6 +1,7 @@
 import type { Candidate } from "../types";
 import { GRADE_LABEL, DATA_STATUS_LABEL, LAND_SOURCE_LABEL } from "../constants";
 import { resolveDisplayName } from "../display-name";
+import { candidateMapLinks, parcelMapLinks } from "../map-links";
 import { VEHICLE_TIER_TEXT, priorityGroupOf, priorityReasonOf, vehicleProfileOf } from "../priority";
 
 export const CSV_COLUMNS = [
@@ -37,6 +38,9 @@ export const CSV_COLUMNS = [
   "최초수집",
   "최근수집",
   "수집횟수",
+  "카카오맵",
+  "카카오로드뷰",
+  "인접필지상세",
 ] as const;
 
 /** CSV 셀 이스케이프 (쉼표·따옴표·개행) */
@@ -48,9 +52,31 @@ export function escapeCsvCell(value: unknown): string {
   return text;
 }
 
+/**
+ * 인접 필지 상세 한 칸: `법정동 지번 · 지목 · 면적㎡ · 거리m · 지도/로드뷰 링크`를
+ * ` ; `로 이어 붙인다(CSV 한 행 안에서 필지별로 지도 링크를 바로 열 수 있게).
+ */
+export function farmlandDetailCell(candidate: Candidate): string {
+  return candidate.farmlands
+    .map((parcel) => {
+      const links = parcelMapLinks(parcel, { sigunguName: candidate.sigunguName });
+      const parts = [
+        `${parcel.legalDongName} ${parcel.jibun}`.trim(),
+        parcel.jimok,
+        `${parcel.areaM2}㎡`,
+        `거리 ${parcel.distanceM}m`,
+      ];
+      if (links.mapUrl) parts.push(`지도 ${links.mapUrl}`);
+      if (links.roadviewUrl) parts.push(`로드뷰 ${links.roadviewUrl}`);
+      return parts.join(" ");
+    })
+    .join(" ; ");
+}
+
 export function candidateToRow(candidate: Candidate, index: number): string[] {
   const vehicle = vehicleProfileOf(candidate);
   const group = priorityGroupOf(candidate);
+  const links = candidateMapLinks(candidate, { name: resolveDisplayName(candidate).name });
   return [
     String(index + 1),
     GRADE_LABEL[candidate.score.grade],
@@ -85,6 +111,9 @@ export function candidateToRow(candidate: Candidate, index: number): string[] {
     candidate.firstSeenAt.slice(0, 10),
     candidate.lastSeenAt.slice(0, 10),
     String(candidate.seenCount),
+    links.mapUrl ?? "",
+    links.roadviewUrl ?? "",
+    farmlandDetailCell(candidate),
   ];
 }
 
@@ -98,6 +127,7 @@ export function buildCsv(candidates: Candidate[], options: { bom?: boolean } = {
   return bom ? `\uFEFF${body}` : body;
 }
 
-export function csvFileName(baseDate: string): string {
-  return `농지법_위반_후보_${baseDate.replace(/-/g, "")}.csv`;
+export function csvFileName(baseDate: string, suffix?: string | null): string {
+  const tag = suffix ? `_${suffix}` : "";
+  return `농지법_위반_후보_${baseDate.replace(/-/g, "")}${tag}.csv`;
 }

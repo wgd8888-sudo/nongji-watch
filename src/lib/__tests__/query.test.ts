@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterCandidates, parseFilter } from "../server/query";
+import { describeCandidateFilter, fileNameTagOf, filterCandidates, parseFilter, type CandidateFilter } from "../server/query";
 import { NO_BUILDING_NAME } from "../constants";
 import type { Candidate } from "../types";
 
@@ -104,5 +104,53 @@ describe("후보 필터 쿼리", () => {
   it("검색어로 지도 업종도 찾는다", () => {
     const result = filterCandidates([candidate(), nameless, poiOnly], { query: "카페" });
     expect(result.map((c) => c.id)).toEqual([candidate().id, poiOnly.id]);
+  });
+
+  it("🚗 차량유입 높음만 필터를 해석하고 적용한다", () => {
+    expect(parseFilter(new URLSearchParams("vehicle=high")).vehicle).toBe("high");
+    expect(parseFilter(new URLSearchParams("vehicle=all")).vehicle).toBeUndefined();
+    expect(parseFilter(new URLSearchParams("")).vehicle).toBeUndefined();
+
+    const office = candidate({
+      id: "4375025000104150001",
+      buildingName: "성석 사무소",
+      detailUseName: "사무소",
+      poi: {
+        status: "verified",
+        matchedCount: 1,
+        respondedCount: 1,
+        primaryName: "성석 사무소",
+        primaryCategory: "부동산",
+        providers: [],
+        checkedAt: "2026-11-29T00:00:00.000Z",
+      },
+    });
+
+    const result = filterCandidates([candidate(), nameless, poiOnly, office], { vehicle: "high" });
+    expect(result.map((c) => c.id)).toEqual([candidate().id, nameless.id, poiOnly.id]);
+    expect(filterCandidates([candidate(), office], {})).toHaveLength(2);
+  });
+
+  it("적용 필터를 사람이 읽는 문구와 파일 꼬리표로 만든다", () => {
+    const filter: CandidateFilter = {
+      vehicle: "high",
+      grades: ["high"],
+      regions: ["43750"],
+      name: "with",
+      minScore: 40,
+      query: "카페",
+    };
+    expect(describeCandidateFilter(filter)).toEqual([
+      "🚗 차량유입 높음만",
+      "지역 충청북도 진천군",
+      "등급 우선 확인",
+      "상호 상호 있음",
+      "최소 40점",
+      '검색 "카페"',
+    ]);
+    expect(describeCandidateFilter({})).toEqual([]);
+    expect(fileNameTagOf({ vehicle: "high" })).toBe("차량유입높음");
+    expect(fileNameTagOf({ name: "without" })).toBe("상호없음");
+    expect(fileNameTagOf({})).toBeNull();
   });
 });

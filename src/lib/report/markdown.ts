@@ -2,6 +2,7 @@ import type { Candidate, DataMode, PipelineOptions } from "../types";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "../constants";
 import { formatDateTime } from "../format";
 import { resolveDisplayName } from "../display-name";
+import { candidateMapLinks, parcelMapLinks, type MapLinks } from "../map-links";
 import {
   PRIORITY_GROUP_LABEL,
   PRIORITY_GROUP_ORDER_NOTE,
@@ -16,6 +17,16 @@ export interface MarkdownMeta {
   range?: { from: string; to: string };
   dataMode?: DataMode;
   storeName?: string;
+  /** 적용된 필터 문구 (예: "🚗 차량유입 높음만") — 현장에서 어떤 조건의 목록인지 확인용 */
+  filters?: string[];
+}
+
+/** 현장 확인용 지도 링크 묶음 — Markdown 링크로 만든다 */
+function mapLinkMd(links: MapLinks): string {
+  const parts: string[] = [];
+  if (links.mapUrl) parts.push(`[지도](${links.mapUrl})`);
+  if (links.roadviewUrl) parts.push(`[로드뷰](${links.roadviewUrl})`);
+  return parts.length > 0 ? parts.join(" · ") : "-";
 }
 
 function cell(value: unknown): string {
@@ -47,6 +58,9 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
   }
   lines.push(`- 데이터 모드: ${modeLabel(meta.dataMode)}`);
   lines.push(`- 후보 수: ${candidates.length}건`);
+  if (meta.filters && meta.filters.length > 0) {
+    lines.push(`- 적용 필터: ${meta.filters.join(" · ")}`);
+  }
   lines.push(`- ${PRIORITY_GROUP_ORDER_NOTE} (동일 단계는 점수·인접 필지 순)`);
   const landSources = new Set(candidates.map((candidate) => candidate.landSource).filter(Boolean));
   if (landSources.has("farmmap")) {
@@ -72,9 +86,10 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
 
   lines.push("## 요약");
   lines.push("");
-  lines.push("| # | 등급 | 점수 | 시군구 | 지번 | 상호 | 대지(㎡) | 인접 농지 | 지도 검증 | 차량 유입 |");
-  lines.push("|---:|---|---:|---|---|---|---:|---|---|---|");
+  lines.push("| # | 등급 | 점수 | 시군구 | 지번 | 상호 | 대지(㎡) | 인접 농지 | 지도 검증 | 차량 유입 | 카카오맵 |");
+  lines.push("|---:|---|---:|---|---|---|---:|---|---|---|---|");
   candidates.forEach((candidate, index) => {
+    const links = candidateMapLinks(candidate, { name: resolveDisplayName(candidate).name });
     lines.push(
       `| ${index + 1} | ${GRADE_LABEL[candidate.score.grade]} | ${candidate.score.score} | ${cell(
         candidate.sigunguName,
@@ -84,7 +99,7 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
           : `${candidate.farmlandStats.total}필지 (전 ${candidate.farmlandStats.jeon}/답 ${candidate.farmlandStats.dap}/과 ${candidate.farmlandStats.gwa})`
       } | ${
         DATA_STATUS_LABEL[candidate.poi.status]
-      } | ${cell(VEHICLE_TIER_LABEL[vehicleProfileOf(candidate).tier])} |`,
+      } | ${cell(VEHICLE_TIER_LABEL[vehicleProfileOf(candidate).tier])} | ${mapLinkMd(links)} |`,
     );
   });
   lines.push("");
@@ -93,6 +108,7 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
   lines.push("");
   candidates.forEach((candidate, index) => {
     const display = resolveDisplayName(candidate);
+    const links = candidateMapLinks(candidate, { name: display.name });
     lines.push(`### ${index + 1}. ${display.name} — ${candidate.score.score}점 (${GRADE_LABEL[candidate.score.grade]})`);
     lines.push("");
     if (display.source === "poi") {
@@ -101,6 +117,7 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
       lines.push(`- 상호: ${display.name} (인허가) / 지도 장소명: ${display.poiName}`);
     }
     lines.push(`- 주소: ${candidate.address || `${candidate.sigunguName} ${candidate.legalDongName} ${candidate.jibun}`}`);
+    lines.push(`- 카카오맵: ${mapLinkMd(links)}${links.roadviewSource === "nearestFarmland" ? " (로드뷰는 경계에 붙은 가장 가까운 인접 필지 좌표)" : ""}`);
     lines.push(`- PNU: ${candidate.pnu ?? "확인 필요"}`);
     lines.push(`- 용도: ${candidate.mainUseName}${candidate.detailUseName ? ` / ${candidate.detailUseName}` : ""}`);
     lines.push(`- 인허가: ${candidate.permitType} ${candidate.permitDate}`);
@@ -133,18 +150,26 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
     lines.push("");
 
     if (candidate.farmlands.length > 0) {
-      lines.push("**인접 농지 (1:N)**");
+      lines.push(`**인접 농지 (1:N · ${candidate.farmlandStats.total}필지 · 합계 ${candidate.farmlandStats.areaM2}㎡)**`);
       lines.push("");
-      lines.push("| PNU | 법정동 | 지번 | 지목 | 면적(㎡) | 거리(m) |");
-      lines.push("|---|---|---|---|---:|---:|");
+      lines.push("| PNU | 법정동 | 지번 | 지목 | 면적(㎡) | 거리(m) | 카카오맵 |");
+      lines.push("|---|---|---|---|---:|---:|---|");
       for (const parcel of candidate.farmlands) {
+        const parcelLinks = parcelMapLinks(parcel, { sigunguName: candidate.sigunguName });
+        const parcelParts: string[] = [];
+        if (parcelLinks.mapUrl) parcelParts.push(`[지도](${parcelLinks.mapUrl})`);
+        if (parcelLinks.roadviewUrl) parcelParts.push(`[로드뷰](${parcelLinks.roadviewUrl})`);
         lines.push(
           `| ${parcel.pnu} | ${cell(parcel.legalDongName)} | ${cell(parcel.jibun)} | ${parcel.jimok} | ${parcel.areaM2} | ${
             parcel.distanceM
-          } |`,
+          } | ${parcelParts.join(" · ") || "-"} |`,
         );
       }
       lines.push("");
+      if (candidate.farmlandStats.nearestM !== null) {
+        lines.push(`- 최근접 인접 필지까지 ${candidate.farmlandStats.nearestM}m (전 ${candidate.farmlandStats.jeon} · 답 ${candidate.farmlandStats.dap} · 과 ${candidate.farmlandStats.gwa})`);
+        lines.push("");
+      }
     }
 
     if (candidate.poi.providers.length > 0) {
@@ -174,6 +199,7 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
   return lines.join("\n");
 }
 
-export function markdownFileName(baseDate: string): string {
-  return `농지법_위반_후보_${baseDate.replace(/-/g, "")}.md`;
+export function markdownFileName(baseDate: string, suffix?: string | null): string {
+  const tag = suffix ? `_${suffix}` : "";
+  return `농지법_위반_후보_${baseDate.replace(/-/g, "")}${tag}.md`;
 }

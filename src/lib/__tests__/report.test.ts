@@ -54,6 +54,8 @@ function candidate(overrides: Partial<Candidate> = {}): Candidate {
         jimok: "전",
         areaM2: 980.5,
         distanceM: 12.5,
+        lat: 36.910435,
+        lng: 127.516799,
         sourceStatus: "verified",
       },
     ],
@@ -149,6 +151,25 @@ describe("CSV 내보내기", () => {
     expect(row[displayIndex]).toBe("천씨씨커피 진천덕산점");
     expect(row[CSV_COLUMNS.indexOf("지도장소명")]).toBe("천씨씨커피 진천덕산점");
   });
+
+  it("카카오맵·로드뷰·인접 필지 링크를 CSV 칸으로 내보낸다", () => {
+    const row = candidateToRow(candidate(), 0);
+    expect(row).toHaveLength(CSV_COLUMNS.length);
+    expect(row[CSV_COLUMNS.indexOf("카카오맵")]).toBe(
+      `https://map.kakao.com/link/search/${encodeURIComponent("충청북도 진천군 성석리 412-3")}`,
+    );
+    expect(row[CSV_COLUMNS.indexOf("카카오로드뷰")]).toBe(
+      "https://map.kakao.com/link/roadview/36.910435,127.516799",
+    );
+    const detail = row[CSV_COLUMNS.indexOf("인접필지상세")];
+    expect(detail).toContain("성석리 413 전 980.5㎡ 거리 12.5m");
+    expect(detail).toContain("지도 https://map.kakao.com/link/map/");
+    expect(detail).toContain("로드뷰 https://map.kakao.com/link/roadview/");
+
+    const noLand = candidateToRow(candidate({ farmlands: [] }), 0);
+    expect(noLand[CSV_COLUMNS.indexOf("카카오로드뷰")]).toBe("");
+    expect(noLand[CSV_COLUMNS.indexOf("인접필지상세")]).toBe("");
+  });
 });
 
 describe("Markdown 리포트", () => {
@@ -174,6 +195,21 @@ describe("Markdown 리포트", () => {
     expect(md).toContain("🚗 차량유입 높음");
     expect(md).toContain("- 차량 유입: 🚗 차량유입 높음 · 카페·베이커리 (정렬 가중 +20)");
     expect(md).toContain("- 정렬 단계: ① 검증 + 차량유입 높음");
+  });
+
+  it("적용 필터와 카카오맵·로드뷰 링크를 리포트에 적는다", () => {
+    const md = buildMarkdownReport([candidate()], { dataMode: "live", filters: ["🚗 차량유입 높음만"] });
+    expect(md).toContain("- 적용 필터: 🚗 차량유입 높음만");
+    expect(md).toContain("| 카카오맵 |");
+    expect(md).toContain(
+      `[지도](https://map.kakao.com/link/search/${encodeURIComponent("충청북도 진천군 성석리 412-3")})`,
+    );
+    expect(md).toContain("- 카카오맵: [지도](https://map.kakao.com/link/search/");
+    expect(md).toContain("(로드뷰는 경계에 붙은 가장 가까운 인접 필지 좌표)");
+    expect(md).toContain(
+      "| 4375025000104130001 | 성석리 | 413 | 전 | 980.5 | 12.5 | [지도](https://map.kakao.com/link/map/",
+    );
+    expect(md).toContain("**인접 농지 (1:N · 1필지 · 합계 980.5㎡)**");
   });
 
   it("목업 데이터면 경고 문구를 넣는다", () => {

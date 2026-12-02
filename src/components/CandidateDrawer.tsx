@@ -4,9 +4,10 @@ import { useEffect } from "react";
 import Link from "next/link";
 import type { Candidate } from "@/lib/types";
 import { GradeBadge, Progress, SectionLabel, StatusBadge, VehicleBadge } from "./ui";
-import { DATA_STATUS_LABEL, GRADE_LABEL, LAND_SOURCE_LABEL } from "@/lib/constants";
+import { DATA_STATUS_LABEL, GRADE_LABEL, LAND_SOURCE_LABEL, M2_PER_PYEONG } from "@/lib/constants";
 import { resolveDisplayName } from "@/lib/display-name";
 import { formatDateTime, formatNumber } from "@/lib/format";
+import { candidateMapLinks, parcelMapLinks } from "@/lib/map-links";
 import { PRIORITY_GROUP_LABEL, priorityGroupOf, priorityIndexOf, priorityReasonOf, vehicleProfileOf } from "@/lib/priority";
 
 export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate | null; onClose: () => void }) {
@@ -29,6 +30,7 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
   const display = resolveDisplayName(candidate);
   const vehicle = vehicleProfileOf(candidate);
   const group = priorityGroupOf(candidate);
+  const links = candidateMapLinks(candidate, { name: display.name });
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -270,50 +272,93 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
             ) : candidate.farmlands.length === 0 ? (
               <p className="mt-3 text-[12px] text-ink-faint">설정 반경 내 전·답·과 필지가 없습니다.</p>
             ) : (
-              <div className="mt-3 overflow-hidden rounded-xl border border-line-soft">
-                <table className="w-full text-[11.5px]">
-                  <thead className="bg-white/[0.03] text-ink-faint">
-                    <tr>
-                      <th className="px-3 py-2 text-left font-medium">PNU</th>
-                      <th className="px-3 py-2 text-left font-medium">지번</th>
-                      <th className="px-3 py-2 text-center font-medium">지목</th>
-                      <th className="px-3 py-2 text-right font-medium">면적(㎡)</th>
-                      <th className="px-3 py-2 text-right font-medium">거리</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {candidate.farmlands.map((parcel) => (
-                      <tr key={parcel.pnu} className="border-t border-line-soft">
-                        <td className="mono px-3 py-2 text-ink-dim">{parcel.pnu}</td>
-                        <td className="px-3 py-2 text-ink">
-                          {parcel.legalDongName} {parcel.jibun}
-                        </td>
-                        <td className="px-3 py-2 text-center">
-                          <span
-                            className={`rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
-                              parcel.jimok === "전"
-                                ? "bg-rose-500/10 text-rose-300"
-                                : parcel.jimok === "답"
-                                  ? "bg-sky-500/10 text-sky-300"
-                                  : "bg-violet-500/10 text-violet-300"
-                            }`}
-                          >
-                            {parcel.jimok}
-                          </span>
-                        </td>
-                        <td className="mono px-3 py-2 text-right text-ink-dim">
-                          {formatNumber(parcel.areaM2, 1)}
-                        </td>
-                        <td className="mono px-3 py-2 text-right text-ink-dim">{parcel.distanceM}m</td>
+              <div className="mt-3">
+                <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-ink-dim">
+                  <span>합계 {candidate.farmlandStats.total}필지</span>
+                  <span className="mono">
+                    {formatNumber(candidate.farmlandStats.areaM2, 1)}㎡ (
+                    {formatNumber(candidate.farmlandStats.areaM2 / M2_PER_PYEONG, 1)}평)
+                  </span>
+                  {candidate.farmlandStats.nearestM !== null ? (
+                    <span className="mono">최근접 {candidate.farmlandStats.nearestM}m</span>
+                  ) : null}
+                  {candidate.landSource ? <span>{LAND_SOURCE_LABEL[candidate.landSource]}</span> : null}
+                </div>
+                <div className="overflow-hidden rounded-xl border border-line-soft">
+                  <table className="w-full text-[11.5px]">
+                    <thead className="bg-white/[0.03] text-ink-faint">
+                      <tr>
+                        <th className="px-3 py-2 text-left font-medium">PNU</th>
+                        <th className="px-3 py-2 text-left font-medium">지번</th>
+                        <th className="px-3 py-2 text-center font-medium">지목</th>
+                        <th className="px-3 py-2 text-right font-medium">면적(㎡)</th>
+                        <th className="px-3 py-2 text-right font-medium">거리</th>
+                        <th className="px-3 py-2 text-center font-medium">지도</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <p className="border-t border-line-soft px-3 py-2 text-[10.5px] text-ink-faint">
-                  {candidate.landSource === "farmmap"
-                    ? "출처: 팜맵 판독 — 2020~2022년 항공영상 기준 경작 판독값이며 지적공부상 지목이 아닙니다. 거리는 건물 필지 경계에서 이웃 필지 경계까지입니다."
-                    : "출처: 연속지적도 — 거리는 필지 중심까지입니다."}
-                </p>
+                    </thead>
+                    <tbody>
+                      {candidate.farmlands.map((parcel) => {
+                        const parcelLinks = parcelMapLinks(parcel, { sigunguName: candidate.sigunguName });
+                        return (
+                          <tr key={parcel.pnu} className="border-t border-line-soft">
+                            <td className="mono px-3 py-2 text-ink-dim">{parcel.pnu}</td>
+                            <td className="px-3 py-2 text-ink">
+                              {parcel.legalDongName} {parcel.jibun}
+                            </td>
+                            <td className="px-3 py-2 text-center">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                                  parcel.jimok === "전"
+                                    ? "bg-rose-500/10 text-rose-300"
+                                    : parcel.jimok === "답"
+                                      ? "bg-sky-500/10 text-sky-300"
+                                      : "bg-violet-500/10 text-violet-300"
+                                }`}
+                              >
+                                {parcel.jimok}
+                              </span>
+                            </td>
+                            <td className="mono px-3 py-2 text-right text-ink-dim">
+                              {formatNumber(parcel.areaM2, 1)}
+                            </td>
+                            <td className="mono px-3 py-2 text-right text-ink-dim">{parcel.distanceM}m</td>
+                            <td className="px-3 py-2 text-center text-[10.5px]">
+                              {parcelLinks.mapUrl ? (
+                                <a
+                                  href={parcelLinks.mapUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-ink-faint hover:text-emerald-300 hover:underline"
+                                  title="카카오맵에서 이 필지 보기"
+                                >
+                                  지도
+                                </a>
+                              ) : (
+                                <span className="text-ink-faint">-</span>
+                              )}
+                              {parcelLinks.roadviewUrl ? (
+                                <a
+                                  href={parcelLinks.roadviewUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="ml-1 text-ink-faint hover:text-emerald-300 hover:underline"
+                                  title="카카오맵 로드뷰로 이 필지 보기"
+                                >
+                                  로드뷰
+                                </a>
+                              ) : null}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  <p className="border-t border-line-soft px-3 py-2 text-[10.5px] text-ink-faint">
+                    {candidate.landSource === "farmmap"
+                      ? "출처: 팜맵 판독 — 2020~2022년 항공영상 기준 경작 판독값이며 지적공부상 지목이 아닙니다. 거리는 건물 필지 경계에서 이웃 필지 경계까지입니다."
+                      : "출처: 연속지적도 — 거리는 필지 중심까지입니다."}
+                  </p>
+                </div>
               </div>
             )}
           </section>
@@ -335,21 +380,50 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
             </div>
           </section>
 
-          <div className="flex gap-2 pb-4">
-            <Link
-              href="/reports"
-              className="flex-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-center text-[12px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
-            >
-              리포트에서 보기
-            </Link>
-            <a
-              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(candidate.address)}`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex-1 rounded-lg border border-line px-3 py-2 text-center text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink"
-            >
-              지도에서 열기
-            </a>
+          <div className="space-y-2 pb-4">
+            <div className="flex gap-2">
+              <a
+                href={links.mapUrl ?? "#"}
+                target="_blank"
+                rel="noreferrer"
+                className="flex-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-center text-[12px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+              >
+                카카오맵 위치
+              </a>
+              {links.roadviewUrl ? (
+                <a
+                  href={links.roadviewUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex-1 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-center text-[12px] font-semibold text-sky-300 hover:bg-sky-500/20"
+                >
+                  로드뷰
+                </a>
+              ) : null}
+            </div>
+            <div className="flex gap-2">
+              <Link
+                href="/reports"
+                className="flex-1 rounded-lg border border-line px-3 py-2 text-center text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink"
+              >
+                리포트에서 보기
+              </Link>
+              <a
+                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                  candidate.address || `${candidate.sigunguName} ${candidate.legalDongName} ${candidate.jibun}`,
+                )}`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex-1 rounded-lg border border-line px-3 py-2 text-center text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink"
+              >
+                구글 지도
+              </a>
+            </div>
+            {links.roadviewUrl && links.roadviewSource === "nearestFarmland" ? (
+              <p className="text-[10.5px] leading-relaxed text-ink-faint">
+                로드뷰는 후보 필지 경계에 맞닿은 가장 가까운 인접 필지 좌표에서 열립니다(건물 좌표 미저장).
+              </p>
+            ) : null}
           </div>
         </div>
       </aside>

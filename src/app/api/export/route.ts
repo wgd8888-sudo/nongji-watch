@@ -1,5 +1,5 @@
 import { createStore } from "@/lib/store";
-import { filterCandidates, parseFilter } from "@/lib/server/query";
+import { describeCandidateFilter, fileNameTagOf, filterCandidates, parseFilter } from "@/lib/server/query";
 import { buildCsv, csvFileName } from "@/lib/report/csv";
 import { buildMarkdownReport, markdownFileName } from "@/lib/report/markdown";
 import { todayISO } from "@/lib/config/options";
@@ -20,6 +20,8 @@ export async function GET(request: Request) {
   const store = createStore();
   const all = await store.list();
   const candidates = filterCandidates(all, filter);
+  const filters = describeCandidateFilter(filter);
+  const fileNameTag = fileNameTagOf(filter);
 
   if (format === "md" || format === "markdown") {
     const modeParam = url.searchParams.get("dataMode");
@@ -30,11 +32,12 @@ export async function GET(request: Request) {
     const markdown = buildMarkdownReport(candidates, {
       generatedAt: new Date().toISOString(),
       dataMode,
+      filters,
     });
     return new Response(markdown, {
       headers: {
         "Content-Type": "text/markdown; charset=utf-8",
-        "Content-Disposition": contentDisposition(markdownFileName(baseDate)),
+        "Content-Disposition": contentDisposition(markdownFileName(baseDate, fileNameTag)),
         "Cache-Control": "no-store",
       },
     });
@@ -44,7 +47,7 @@ export async function GET(request: Request) {
   return new Response(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": contentDisposition(csvFileName(baseDate)),
+      "Content-Disposition": contentDisposition(csvFileName(baseDate, fileNameTag)),
       "Cache-Control": "no-store",
     },
   });

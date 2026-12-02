@@ -249,6 +249,31 @@ export function Dashboard() {
     setter(list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
   };
 
+  /** 지금 화면에 보이는 필터를 리포트·내보내기 링크로 넘긴다(필터된 목록 그대로). */
+  const filterActive =
+    regionFilter.length > 0 || gradeFilter.length > 0 || nameFilter !== "all" || vehicleHighOnly || Boolean(query.trim());
+
+  const reportHref = useMemo(() => {
+    const params = new URLSearchParams();
+    if (regionFilter.length === 1) params.set("region", regionFilter[0]);
+    if (gradeFilter.length === 1) params.set("grade", gradeFilter[0]);
+    if (nameFilter !== "all") params.set("name", nameFilter);
+    if (vehicleHighOnly) params.set("vehicle", "high");
+    if (query.trim()) params.set("q", query.trim());
+    const qs = params.toString();
+    return qs ? `/reports?${qs}` : "/reports";
+  }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, query]);
+
+  const exportCsvHref = useMemo(() => {
+    const params = new URLSearchParams({ format: "csv" });
+    if (regionFilter.length > 0) params.set("region", regionFilter.join(","));
+    if (gradeFilter.length > 0) params.set("grade", gradeFilter.join(","));
+    if (nameFilter !== "all") params.set("name", nameFilter);
+    if (vehicleHighOnly) params.set("vehicle", "high");
+    if (query.trim()) params.set("q", query.trim());
+    return `/api/export?${params.toString()}`;
+  }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, query]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -285,11 +310,18 @@ export function Dashboard() {
             새로고침
           </button>
           <Link
-            href="/reports"
+            href={reportHref}
             className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink"
           >
-            리포트 열기
+            리포트 열기{filterActive ? ` (${filtered.length}건)` : ""}
           </Link>
+          <a
+            href={exportCsvHref}
+            className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink"
+            title="지금 화면의 필터가 적용된 후보 목록을 CSV로 받습니다 (카카오맵·로드뷰 링크 포함)"
+          >
+            ⤓ CSV
+          </a>
         </div>
       </div>
 
