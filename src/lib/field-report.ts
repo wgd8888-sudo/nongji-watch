@@ -298,6 +298,24 @@ function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+/** 층수 문구 (원천에 층수가 없거나 0이면 생략) */
+function floorTextOf(candidate: Pick<Candidate, "floorCount">): string | null {
+  const floors = Number(candidate.floorCount);
+  if (!Number.isFinite(floors) || floors <= 0) return null;
+  return `지상 ${floors}층`;
+}
+
+/** 인접 필지의 법정동 표기 — 같은 법정동코드면 후보의 리 단위 이름을 쓴다(팜맵이 읍면 단위로 줄 수 있음) */
+function parcelDongNameOf(
+  candidate: Pick<Candidate, "legalDongCode" | "legalDongName">,
+  parcel: Pick<FarmlandParcel, "legalDongCode" | "legalDongName">,
+): string {
+  const own = (candidate.legalDongName ?? "").trim();
+  const other = (parcel.legalDongName ?? "").trim();
+  if (own && parcel.legalDongCode && parcel.legalDongCode === candidate.legalDongCode) return own;
+  return other || own;
+}
+
 /** 후보 1건의 지자체 확인 요청(민원) 초안 — 법적 단정 없이 확인 요청 톤 */
 export function buildComplaintDraft(candidate: Candidate, options: FieldReportOptions = {}): ComplaintDraft {
   const display = resolveDisplayName(candidate);
@@ -309,7 +327,7 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
   const parcelLines: ComplaintParcelLine[] = (candidate.farmlands ?? []).map((parcel) => {
     const parcelLinks = parcelMapLinks(parcel, { sigunguName: candidate.sigunguName });
     return {
-      jibun: `${parcel.legalDongName} ${parcel.jibun}`.trim(),
+      jibun: `${parcelDongNameOf(candidate, parcel)} ${parcel.jibun}`.trim(),
       jimok: parcel.jimok,
       areaM2: round1(Number(parcel.areaM2) || 0),
       distanceM: round1(Number(parcel.distanceM) || 0),
@@ -356,7 +374,9 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
     `- 인허가: ${candidate.permitType} ${candidate.permitDate} · 대지 ${formatNumber(
       candidate.platAreaM2,
       1,
-    )}㎡ · 연면적 ${formatNumber(candidate.totalFloorAreaM2, 1)}㎡ · 지상 ${candidate.floorCount}층`,
+    )}㎡ · 연면적 ${formatNumber(candidate.totalFloorAreaM2, 1)}㎡${
+      floorTextOf(candidate) ? ` · ${floorTextOf(candidate)}` : ""
+    }`,
   );
   if (candidate.pnu) lines.push(`- PNU: ${candidate.pnu}`);
   lines.push("");
@@ -503,7 +523,7 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
     [candidate.sigunguName, candidate.legalDongName, candidate.jibun].filter(Boolean).join(" ");
 
   const notes: string[] = [];
-  notes.push(`인접 농지: ${farmlandSummaryOf(candidate)}`);
+  notes.push(farmlandSummaryOf(candidate));
   notes.push(
     `지도 실영업: ${DATA_STATUS_LABEL[candidate.poi.status]}${
       candidate.poi.primaryName ? ` — ${candidate.poi.primaryName}` : ""
@@ -556,7 +576,7 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
   lines.push(`| 용도 | ${cell(candidate.mainUseName)}${candidate.detailUseName ? ` / ${cell(candidate.detailUseName)}` : ""} |`);
   lines.push(`| 인허가 | ${candidate.permitType} ${candidate.permitDate} |`);
   lines.push(`| 대지면적 | ${candidate.platAreaM2}㎡ (${candidate.platAreaPyeong}평) |`);
-  lines.push(`| 건축면적 | ${candidate.buildingAreaM2}㎡ · 지상 ${candidate.floorCount}층 |`);
+  lines.push(`| 건축면적 | ${candidate.buildingAreaM2}㎡${floorTextOf(candidate) ? ` · ${floorTextOf(candidate)}` : ""} |`);
   lines.push(`| 연면적 | ${candidate.totalFloorAreaM2}㎡ |`);
   lines.push(`| PNU | ${cell(candidate.pnu ?? "확인 필요")} |`);
   lines.push(`| 인접 농지 | ${cell(farmlandSummaryOf(candidate))} |`);

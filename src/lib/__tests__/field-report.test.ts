@@ -226,6 +226,28 @@ describe("지자체 민원 초안", () => {
     expect(draft.body).not.toContain("로드뷰:");
   });
 
+  it("인접 필지 법정동은 같은 법정동코드면 후보의 리 단위 이름을 쓴다", () => {
+    const draft = buildComplaintDraft(
+      candidate({
+        farmlands: [
+          parcel({ legalDongCode: "4375025330", legalDongName: "덕산읍", jibun: "106-2" }),
+          parcel({ pnu: "4375025330101060009", legalDongCode: "4375033025", legalDongName: "평산리", jibun: "9" }),
+        ],
+      }),
+    );
+    expect(draft.parcels[0].jibun).toBe("용몽리 106-2");
+    expect(draft.parcels[1].jibun).toBe("평산리 9");
+  });
+
+  it("층수가 없으면 지상 0층으로 쓰지 않는다", () => {
+    const draft = buildComplaintDraft(candidate({ floorCount: 0 }));
+    expect(draft.body).not.toContain("지상 0층");
+    const withFloors = buildComplaintDraft(candidate({ floorCount: 2 }));
+    expect(withFloors.body).toContain("지상 2층");
+    const report = buildFieldReport(candidate({ floorCount: 0 }), { generatedAt: "2026-12-03T02:05:00.000Z" });
+    expect(report.markdown).not.toContain("0층");
+  });
+
   it("관할 행정청 이름을 시군구명으로 만든다", () => {
     expect(agencyNameOf("진천군")).toBe("진천군청 농지 담당 부서");
     expect(agencyNameOf("음성군")).toBe("음성군청 농지 담당 부서");
