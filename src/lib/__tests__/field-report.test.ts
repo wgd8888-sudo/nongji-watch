@@ -202,6 +202,7 @@ describe("지자체 민원 초안", () => {
     expect(draft.body).toContain("용몽리 106-2 (전");
     expect(draft.body).toContain("용몽리 106-3 (답");
     expect(draft.body).toContain("합계 2필지");
+    expect(draft.bullets[1]).toBe("인접 농지: 2필지 3,000.0㎡ (전 1 · 답 1 · 과 0 · 최근접 0m)");
     expect(draft.body).toContain("카카오맵: https://map.kakao.com/link/");
     expect(draft.body).toContain("로드뷰: https://map.kakao.com/link/roadview/");
     expect(draft.body).toContain("위반 여부를 단정하지 않습니다");

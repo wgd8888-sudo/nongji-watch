@@ -343,7 +343,7 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
   const stats = candidate.farmlandStats;
   const farmLine =
     parcelLines.length > 0
-      ? `인접 농지 ${stats.total}필지 ${formatNumber(stats.areaM2, 1)}㎡ (전 ${stats.jeon} · 답 ${stats.dap} · 과 ${stats.gwa}${
+      ? `${stats.total}필지 ${formatNumber(stats.areaM2, 1)}㎡ (전 ${stats.jeon} · 답 ${stats.dap} · 과 ${stats.gwa}${
           stats.nearestM !== null && Number.isFinite(stats.nearestM) ? ` · 최근접 ${stats.nearestM}m` : ""
         })`
       : farmlandSummaryOf(candidate);
