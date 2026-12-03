@@ -1,0 +1,287 @@
+import { describe, expect, it } from "vitest";
+import {
+  agencyNameOf,
+  buildComplaintDraft,
+  buildFieldReport,
+  farmlandSummaryOf,
+  fieldChecklist,
+  fieldReportFileName,
+  FIELD_CHECK_GROUP_ORDER,
+  groupFieldChecklist,
+  markChecklistInMarkdown,
+  PARKING_AREA_PER_CAR_M2,
+  parkingEstimateOf,
+  visitTipOf,
+} from "../field-report";
+import type { Candidate, FarmlandParcel } from "../types";
+
+function parcel(overrides: Partial<FarmlandParcel> = {}): FarmlandParcel {
+  return {
+    pnu: "4375025330101060002",
+    legalDongCode: "4375025330",
+    legalDongName: "용몽리",
+    jibun: "106-2",
+    jimok: "전",
+    areaM2: 2117.4,
+    distanceM: 12.5,
+    lat: 36.910435,
+    lng: 127.516799,
+    sourceStatus: "verified",
+    ...overrides,
+  };
+}
+
+function candidate(overrides: Partial<Candidate> = {}): Candidate {
+  return {
+    id: "4375025330103790000",
+    pnu: "4375025330103790000",
+    sigunguCode: "43750",
+    sigunguName: "진천군",
+    legalDongCode: "4375025330",
+    legalDongName: "용몽리",
+    jibun: "379",
+    address: "충청북도 진천군 덕산읍 용몽리 379번지",
+    buildingName: "(상호 없음)",
+    mainUseName: "제1종근린생활시설",
+    detailUseName: "휴게음식점",
+    permitType: "허가",
+    permitDate: "2025-08-01",
+    platAreaM2: 210.5,
+    totalFloorAreaM2: 180.2,
+    buildingAreaM2: 90.1,
+    floorCount: 1,
+    platAreaPyeong: 63.7,
+    poi: {
+      status: "verified",
+      matchedCount: 1,
+      respondedCount: 1,
+      primaryName: "천씨씨커피 진천덕산점",
+      primaryCategory: "음식점 > 카페 > 커피전문점",
+      primaryCategoryGroupCode: "CE7",
+      providers: [],
+      checkedAt: "2026-12-01T00:00:00.000Z",
+    },
+    farmlands: [parcel({ jibun: "106-2", distanceM: 12.5 }), parcel({ pnu: "4375025330101060003", jibun: "106-3", jimok: "답", distanceM: 0 })],
+    landSource: "farmmap",
+    farmlandStats: { total: 2, jeon: 1, dap: 1, gwa: 0, areaM2: 3000, nearestM: 0 },
+    score: { score: 61, grade: "high", factors: [] },
+    sourceStatus: "verified",
+    landStatus: "verified",
+    firstSeenAt: "2026-12-01T00:00:00.000Z",
+    lastSeenAt: "2026-12-01T00:00:00.000Z",
+    seenCount: 1,
+    lastRunId: "run-1",
+    ...overrides,
+  };
+}
+
+describe("대지 여유면적 주차 추정", () => {
+  it("대지 − 건축면적 여유로 수용 대수를 계산한다", () => {
+    const estimate = parkingEstimateOf(candidate());
+    expect(estimate).not.toBeNull();
+    expect(estimate?.openAreaM2).toBe(120.4);
+    expect(estimate?.cars).toBe(Math.floor(120.4 / PARKING_AREA_PER_CAR_M2));
+    expect(estimate?.basis).toContain("210.5");
+    expect(estimate?.basis).toContain("90.1");
+    expect(estimate?.basis).toContain(`${PARKING_AREA_PER_CAR_M2}㎡/대`);
+  });
+
+  it("건축면적이 없으면 대지면적 전체를 여유면적으로 본다", () => {
+    const estimate = parkingEstimateOf({ platAreaM2: 300, buildingAreaM2: 0 });
+    expect(estimate?.openAreaM2).toBe(300);
+    expect(estimate?.cars).toBe(10);
+  });
+
+  it("건축면적이 대지보다 커도 여유면적은 0 아래로 내려가지 않는다", () => {
+    const estimate = parkingEstimateOf({ platAreaM2: 100, buildingAreaM2: 150 });
+    expect(estimate?.openAreaM2).toBe(0);
+    expect(estimate?.cars).toBe(0);
+  });
+
+  it("대지면적이 없으면 추정하지 않는다", () => {
+    expect(parkingEstimateOf({ platAreaM2: 0, buildingAreaM2: 10 })).toBeNull();
+    expect(parkingEstimateOf({ platAreaM2: Number.NaN, buildingAreaM2: 10 })).toBeNull();
+  });
+});
+
+describe("인접 농지 현황 문구", () => {
+  it("필지·면적·지목·최근접 거리와 출처를 한 줄로 정리한다", () => {
+    const text = farmlandSummaryOf(candidate());
+    expect(text).toContain("2필지");
+    expect(text).toContain("전 1 · 답 1 · 과 0");
+    expect(text).toContain("최근접 0m");
+    expect(text).toContain("팜맵");
+  });
+
+  it("수집 대기·미조회·필지 없음 상태를 구분한다", () => {
+    expect(farmlandSummaryOf(candidate({ farmlands: [], farmlandStats: { total: 0, jeon: 0, dap: 0, gwa: 0, areaM2: 0, nearestM: null }, landStatus: "pending" }))).toContain(
+      "수집 대기",
+    );
+    expect(
+      farmlandSummaryOf(
+        candidate({
+          farmlands: [],
+          farmlandStats: { total: 0, jeon: 0, dap: 0, gwa: 0, areaM2: 0, nearestM: null },
+          landStatus: "unconfigured",
+        }),
+      ),
+    ).toContain("미조회");
+    expect(
+      farmlandSummaryOf(
+        candidate({
+          farmlands: [],
+          farmlandStats: { total: 0, jeon: 0, dap: 0, gwa: 0, areaM2: 0, nearestM: null },
+          landStatus: "verified",
+        }),
+      ),
+    ).toContain("필지 없음");
+  });
+});
+
+describe("현장 확인 체크리스트", () => {
+  it("다섯 묶음의 항목을 모두 만들고 키가 겹치지 않는다", () => {
+    const items = fieldChecklist(candidate());
+    expect(items.length).toBeGreaterThanOrEqual(15);
+    expect(new Set(items.map((item) => item.key)).size).toBe(items.length);
+    for (const group of FIELD_CHECK_GROUP_ORDER) {
+      expect(items.some((item) => item.group === group)).toBe(true);
+    }
+  });
+
+  it("묶음별로 나눌 때 출력 순서를 지킨다", () => {
+    const groups = groupFieldChecklist(fieldChecklist(candidate()));
+    expect(groups.map((entry) => entry.group)).toEqual([...FIELD_CHECK_GROUP_ORDER]);
+    expect(groups.flatMap((entry) => entry.items).length).toBe(fieldChecklist(candidate()).length);
+  });
+
+  it("성토·주차 항목에 인접 필지와 주차 수용 추정값이 붙는다", () => {
+    const items = fieldChecklist(candidate());
+    const fill = items.find((item) => item.key === "fill-traces");
+    expect(fill?.hint).toContain("2필지");
+    const count = items.find((item) => item.key === "parking-count");
+    expect(count?.hint).toContain("4대");
+    const location = items.find((item) => item.key === "parking-location");
+    expect(location?.hint).toContain("인접 농지 주차");
+  });
+});
+
+describe("방문 시간 안내", () => {
+  it("차량 유입이 높은 업종은 점심·주말 시간대를 권한다", () => {
+    expect(visitTipOf(candidate())).toContain("점심시간");
+  });
+
+  it("업종이 판정되지 않으면 영업 중 방문을 안내한다", () => {
+    const unknown = candidate({
+      buildingName: "(상호 없음)",
+      detailUseName: null,
+      poi: {
+        status: "manual_needed",
+        matchedCount: 0,
+        respondedCount: 0,
+        primaryName: null,
+        primaryCategory: null,
+        providers: [],
+        checkedAt: "2026-12-01T00:00:00.000Z",
+      },
+    });
+    expect(visitTipOf(unknown)).toContain("업종이 판정되지 않았습니다");
+  });
+});
+
+describe("지자체 민원 초안", () => {
+  it("수신처·제목·본문에 지번·상호·인접 필지가 들어간다", () => {
+    const draft = buildComplaintDraft(candidate());
+    expect(draft.agency).toBe("진천군청 농지 담당 부서");
+    expect(draft.title).toContain("용몽리 379");
+    expect(draft.title).toContain("천씨씨커피 진천덕산점");
+    expect(draft.title).toContain("확인 요청");
+
+    expect(draft.body).toContain("1. 대상 시설");
+    expect(draft.body).toContain("2. 인접 농지 현황");
+    expect(draft.body).toContain("3. 확인 요청 사항");
+    expect(draft.body).toContain("용몽리 106-2 (전");
+    expect(draft.body).toContain("용몽리 106-3 (답");
+    expect(draft.body).toContain("합계 2필지");
+    expect(draft.body).toContain("카카오맵: https://map.kakao.com/link/");
+    expect(draft.body).toContain("로드뷰: https://map.kakao.com/link/roadview/");
+    expect(draft.body).toContain("위반 여부를 단정하지 않습니다");
+    expect(draft.body).toContain("농지전용 허가");
+    expect(draft.parcels).toHaveLength(2);
+    expect(draft.parcels[0].mapUrl).toContain("map.kakao.com");
+  });
+
+  it("좌표·필지가 없어도 주소 기반으로 초안을 만든다", () => {
+    const draft = buildComplaintDraft(
+      candidate({
+        farmlands: [],
+        farmlandStats: { total: 0, jeon: 0, dap: 0, gwa: 0, areaM2: 0, nearestM: null },
+        landStatus: "pending",
+      }),
+    );
+    expect(draft.parcels).toHaveLength(0);
+    expect(draft.body).toContain("인접 필지 정보는 조회되지 않아");
+    expect(draft.body).toContain(
+      `https://map.kakao.com/link/search/${encodeURIComponent("충청북도 진천군 덕산읍 용몽리 379번지")}`,
+    );
+    expect(draft.body).not.toContain("로드뷰:");
+  });
+
+  it("관할 행정청 이름을 시군구명으로 만든다", () => {
+    expect(agencyNameOf("진천군")).toBe("진천군청 농지 담당 부서");
+    expect(agencyNameOf("음성군")).toBe("음성군청 농지 담당 부서");
+    expect(agencyNameOf("")).toContain("관할");
+  });
+
+  it("위반을 단정하는 표현을 쓰지 않는다", () => {
+    const body = buildComplaintDraft(candidate()).body;
+    expect(body).not.toContain("위반입니다");
+    expect(body).not.toContain("불법으로");
+  });
+});
+
+describe("현장 확인 리포트", () => {  it("체크리스트·초안·유의사항을 한 문서로 묶는다", () => {
+    const report = buildFieldReport(candidate(), { generatedAt: "2026-12-03T02:05:00.000Z" });
+    expect(report.markdown).toContain("# 현장 확인 · 민원 초안");
+    expect(report.markdown).toContain("## 1. 대상 요약");
+    expect(report.markdown).toContain("## 2. 현장 확인 체크리스트");
+    expect(report.markdown).toContain("## 3. 지자체 확인 요청(민원) 초안");
+    expect(report.markdown).toContain("## 4. 유의사항");
+    expect(report.markdown).toContain("- 생성 시각:");
+    expect(report.markdown).toContain("11:05");
+    expect(report.markdown).toContain(report.draft.title);
+    expect(report.markdown).toContain(report.draft.body);
+
+    const checkedLines = report.markdown.split("\n").filter((line) => line.startsWith("- [ ] "));
+    expect(checkedLines).toHaveLength(report.checklist.length);
+    expect(report.markdown).toContain("```text");
+  });
+
+  it("파일명은 시군구·법정동·지번·생성일(KST)로 만든다", () => {
+    expect(fieldReportFileName(candidate(), "2026-12-03T02:05:00.000Z")).toBe(
+      "현장확인_진천군_용몽리_379_20261203.md",
+    );
+    const report = buildFieldReport(candidate(), { generatedAt: "2026-12-03T02:05:00.000Z" });
+    expect(report.fileName).toBe("현장확인_진천군_용몽리_379_20261203.md");
+  });
+
+  it("담당자를 지정하면 머리말에만 넣는다", () => {
+    const report = buildFieldReport(candidate(), {
+      generatedAt: "2026-12-03T02:05:00.000Z",
+      investigator: "정호영",
+    });
+    expect(report.markdown).toContain("- 현장 확인 담당: 정호영");
+    expect(report.draft.body).not.toContain("정호영");
+  });
+
+  it("화면에서 체크한 항목만 Markdown 체크박스로 반영한다", () => {
+    const report = buildFieldReport(candidate(), { generatedAt: "2026-12-03T02:05:00.000Z" });
+    const marked = markChecklistInMarkdown(report.markdown, report.checklist, ["fill-traces", "photo-front"]);
+    expect(marked).toContain(`- [x] ${report.checklist.find((item) => item.key === "fill-traces")?.label}`);
+    expect(marked).toContain(`- [x] ${report.checklist.find((item) => item.key === "photo-front")?.label}`);
+    expect(marked.split("\n").filter((line) => line.startsWith("- [x] "))).toHaveLength(2);
+    expect(marked.split("\n").filter((line) => line.startsWith("- [ ] "))).toHaveLength(
+      report.checklist.length - 2,
+    );
+    expect(markChecklistInMarkdown(report.markdown, report.checklist, [])).toBe(report.markdown);
+  });
+});

@@ -1,0 +1,641 @@
+import type { Candidate, FarmlandParcel } from "./types";
+import { DATA_STATUS_LABEL, GRADE_LABEL, M2_PER_PYEONG } from "./constants";
+import { resolveDisplayName } from "./display-name";
+import { candidateMapLinks, parcelMapLinks, type MapLinks } from "./map-links";
+import { formatDateTime, formatNumber } from "./format";
+import {
+  PRIORITY_GROUP_LABEL,
+  VEHICLE_TIER_TEXT,
+  priorityGroupOf,
+  vehicleProfileOf,
+} from "./priority";
+
+/**
+ * 현장 확인 체크리스트 · 지자체 민원(신고) 초안 생성기
+ *
+ * 후보 1건을 골라 “무엇을 눈으로 확인하고 무엇을 물어볼지”를 한 장으로 만든다.
+ * - 순수 함수만 두어 화면(드로어 미리보기·복사·다운로드)과 테스트가 같은 문구를 쓴다.
+ * - 후보의 `lat`/`lng`가 없어도 동작한다(주소 기반 카카오맵 검색 + 인접 필지 좌표 로드뷰).
+ * - 법적 단정 없이 “확인 요청 · 의심 정황” 톤을 유지한다. 위반 여부는 현장 확인과
+ *   관할 행정청의 사실관계 확인으로만 정해진다.
+ */
+
+/** 주차 1대당 필요한 면적(주차면 + 통로) — 대지 여유면적으로 수용 대수를 가늠하는 기준 */
+export const PARKING_AREA_PER_CAR_M2 = 30;
+
+/** 체크리스트 묶음 (출력 순서 고정) */
+export type FieldCheckGroup = "성토·포장" | "주차·야적" | "출입로·시설" | "차량" | "기록";
+
+export const FIELD_CHECK_GROUP_ORDER: readonly FieldCheckGroup[] = [
+  "성토·포장",
+  "주차·야적",
+  "출입로·시설",
+  "차량",
+  "기록",
+];
+
+export interface FieldCheckItem {
+  key: string;
+  group: FieldCheckGroup;
+  label: string;
+  /** 후보 데이터로 미리 채운 확인 기준값 (없으면 현장 눈으로만 판단) */
+  hint: string | null;
+}
+
+export interface ParkingEstimate {
+  /** 대지면적 − 건축면적 = 주차·야적으로 쓸 수 있는 여유면적 ㎡ */
+  openAreaM2: number;
+  /** 여유면적으로 수용 가능한 주차 대수 (30㎡/대 기준, 내림) */
+  cars: number;
+  /** 화면·리포트에 쓰는 산출 근거 한 줄 */
+  basis: string;
+}
+
+/**
+ * 대지 여유면적(대지 − 건축면적)으로 대지 안 주차 수용 대수를 추정한다.
+ *
+ * 이 숫자를 넘는 차량이 보이면 대지 밖(인접 농지) 주차를 의심해 볼 수 있다.
+ * 그래서 점수·판정이 아니라 “현장에서 비교할 기준값”으로만 쓴다.
+ */
+export function parkingEstimateOf(
+  candidate: Pick<Candidate, "platAreaM2" | "buildingAreaM2">,
+): ParkingEstimate | null {
+  const plat = Number(candidate?.platAreaM2);
+  if (!Number.isFinite(plat) || plat <= 0) return null;
+  const rawBuilding = Number(candidate?.buildingAreaM2);
+  const footprint =
+    Number.isFinite(rawBuilding) && rawBuilding > 0 ? Math.min(rawBuilding, plat) : 0;
+  const open = Math.max(0, plat - footprint);
+  const cars = Math.floor(open / PARKING_AREA_PER_CAR_M2);
+  return {
+    openAreaM2: Math.round(open * 10) / 10,
+    cars,
+    basis: `대지 ${formatNumber(plat, 1)}㎡ − 건축면적 ${formatNumber(footprint, 1)}㎡ = 여유 ${formatNumber(
+      open,
+      1,
+    )}㎡ → 약 ${cars}대 (${PARKING_AREA_PER_CAR_M2}㎡/대 기준)`,
+  };
+}
+
+/** 인접 농지 현황 한 줄 (체크리스트·초안 공통) */
+export function farmlandSummaryOf(
+  candidate: Pick<Candidate, "farmlands" | "farmlandStats" | "landSource"> & {
+    landStatus?: Candidate["landStatus"];
+  },
+): string {
+  const farmlands = Array.isArray(candidate.farmlands) ? candidate.farmlands : [];
+  const stats = candidate.farmlandStats;
+
+  if (farmlands.length > 0 && stats) {
+    const parts = [
+      `인접 농지 ${stats.total}필지 · 합계 ${formatNumber(stats.areaM2, 1)}㎡ (${formatNumber(
+        stats.areaM2 / M2_PER_PYEONG,
+        1,
+      )}평)`,
+      `전 ${stats.jeon} · 답 ${stats.dap} · 과 ${stats.gwa}`,
+    ];
+    if (stats.nearestM !== null && Number.isFinite(stats.nearestM)) {
+      parts.push(`최근접 ${stats.nearestM}m`);
+    }
+    if (candidate.landSource === "farmmap") {
+      parts.push("팜맵 항공영상 판독(2020~2022) — 지적공부상 지목이 아님");
+    } else if (candidate.landSource === "vworld") {
+      parts.push("연속지적도 기준");
+    }
+    return parts.join(" · ");
+  }
+
+  if (candidate.landStatus === "pending") {
+    return "인접 농지 수집 대기 — 현장에서 지적도(토지이음)로 경계를 먼저 확인";
+  }
+  if (candidate.landStatus && candidate.landStatus !== "verified") {
+    return `인접 농지 미조회(${DATA_STATUS_LABEL[candidate.landStatus]}) — 현장에서 지적도(토지이음)로 경계 확인`;
+  }
+  return "설정 반경 내 인접 전·답·과 필지 없음";
+}
+
+/** 차량이 몰리는 시간대에 방문하면 동시 주차를 확인하기 쉽다 */
+export function visitTipOf(
+  candidate: Pick<Candidate, "poi" | "buildingName" | "detailUseName" | "mainUseName">,
+): string {
+  const profile = vehicleProfileOf(candidate);
+  if (profile.tier === "high") {
+    return `차량 유입이 많은 업종(${profile.sector ?? profile.label})입니다. 점심시간(11:30~13:30)이나 주말 오후에 방문하면 동시 주차·야적을 확인하기 쉽습니다.`;
+  }
+  if (profile.tier === "unknown") {
+    return "업종이 판정되지 않았습니다. 영업 중인 시간대(평일 낮 또는 주말 오후)에 방문해 실제 운영과 주차 상황을 함께 확인하세요.";
+  }
+  return "영업 개시 후 2~3시간 뒤나 주말 오후에 방문하면 차량·야적 상황을 보기 쉽습니다.";
+}
+
+/** 현장에서 눈으로 확인할 항목 목록 (후보 데이터로 기준값을 미리 채운다) */
+export function fieldChecklist(candidate: Candidate): FieldCheckItem[] {
+  const farmSummary = farmlandSummaryOf(candidate);
+  const parking = parkingEstimateOf(candidate);
+  const nearest = candidate.farmlandStats?.nearestM;
+  const nearestText =
+    nearest !== null && nearest !== undefined && Number.isFinite(nearest) ? `최근접 인접 필지 ${nearest}m` : null;
+
+  const items: FieldCheckItem[] = [
+    {
+      key: "fill-traces",
+      group: "성토·포장",
+      label: "인접 농지에 성토(흙·골재 반입) 흔적이 있는가",
+      hint: farmSummary,
+    },
+    {
+      key: "paving",
+      group: "성토·포장",
+      label: "아스콘·콘크리트·쇄석으로 새로 포장된 구간이 있는가",
+      hint: "포장 경계가 지적도(토지이음)상 필지 경계와 일치하는지 대조",
+    },
+    {
+      key: "boundary-expand",
+      group: "성토·포장",
+      label: "포장·성토 구간이 후보지 경계를 넘어 인접 필지까지 이어지는가",
+      hint: nearestText,
+    },
+    {
+      key: "parking",
+      group: "주차·야적",
+      label: "인접 농지에 승용·화물 차량이 주차되어 있는가",
+      hint: farmSummary,
+    },
+    {
+      key: "stockpile",
+      group: "주차·야적",
+      label: "자재·폐기물·농기계 등 야적물이 쌓여 있는가",
+      hint: "야적물 종류와 대략적인 점유 면적을 함께 기록",
+    },
+    {
+      key: "parking-facility",
+      group: "주차·야적",
+      label: "주차 유도선·차단기·주차 안내판이 농지 쪽에 설치되었는가",
+      hint: "후보 대지가 아닌 인접 필지 위에 설치된 시설물인지 확인",
+    },
+    {
+      key: "access-road",
+      group: "출입로·시설",
+      label: "후보 건물에서 인접 농지로 이어지는 출입로가 새로 난 곳이 있는가",
+      hint: "포장이 끊기지 않고 이어지는 지점을 중심으로 확인",
+    },
+    {
+      key: "structures",
+      group: "출입로·시설",
+      label: "펜스·담장·컨테이너·창고 등 구조물이 농지 위에 있는가",
+      hint: "구조물 위치가 후보 대지 안인지 인접 필지인지 구분해 기록",
+    },
+    {
+      key: "drainage",
+      group: "출입로·시설",
+      label: "배수로·측구가 매립되거나 위치가 바뀌었는가",
+      hint: "성토·포장 구간과 맞닿은 배수로를 따라 확인",
+    },
+    {
+      key: "parking-count",
+      group: "차량",
+      label: "동시 주차 대수를 세어 기입 (요일·시각 포함)",
+      hint: parking?.basis ?? null,
+    },
+    {
+      key: "parking-location",
+      group: "차량",
+      label: "차량이 후보 대지 안인지 인접 농지 안인지 구분해 기입",
+      hint: parking
+        ? `대지 안 수용 추정 ${parking.cars}대 — 이보다 많으면 인접 농지 주차를 의심`
+        : "대지 경계와 주차 위치를 지적도에 표시해 두기",
+    },
+    {
+      key: "photo-front",
+      group: "기록",
+      label: "후보 건물 정면(간판 포함) 촬영",
+      hint: "상호·업종이 사진에서 확인되도록 촬영",
+    },
+    {
+      key: "photo-parcel",
+      group: "기록",
+      label: "인접 농지 방향 주차·야적 전경 촬영",
+      hint: "하늘·지평선이 함께 나오게 넓게 촬영",
+    },
+    {
+      key: "photo-traces",
+      group: "기록",
+      label: "성토·포장 흔적 근접 촬영",
+      hint: "포장 경계와 흙이 드러난 단면을 함께",
+    },
+    {
+      key: "photo-facility",
+      group: "기록",
+      label: "출입로·펜스 등 시설물 촬영",
+      hint: "시설물과 건물이 한 장에 들어오게",
+    },
+    {
+      key: "photo-location",
+      group: "기록",
+      label: "촬영 위치(GPS)·시각이 사진에 남았는지 확인",
+      hint: "휴대폰 위치 정보 저장이 켜져 있는지 확인",
+    },
+    {
+      key: "photo-compare",
+      group: "기록",
+      label: "지적도(토지이음) 화면과 현장 경계를 나란히 대조",
+      hint: "필지 번호가 보이도록 지적도 화면도 함께 촬영",
+    },
+  ];
+
+  return items;
+}
+
+/** 체크리스트를 묶음별로 나눈다(빈 묶음 제외, 출력 순서 고정) */
+export function groupFieldChecklist(
+  items: FieldCheckItem[],
+): Array<{ group: FieldCheckGroup; items: FieldCheckItem[] }> {
+  return FIELD_CHECK_GROUP_ORDER.map((group) => ({
+    group,
+    items: items.filter((item) => item.group === group),
+  })).filter((entry) => entry.items.length > 0);
+}
+
+/** 관할 행정청 이름 (시군구명 → ○○군청·○○시청·○○구청) */
+export function agencyNameOf(sigunguName: string | null | undefined): string {
+  const name = (sigunguName ?? "").trim();
+  if (!name) return "관할 시군구청 농지 담당 부서";
+  if (name.endsWith("청")) return `${name} 농지 담당 부서`;
+  return `${name}청 농지 담당 부서`;
+}
+
+export interface ComplaintParcelLine {
+  jibun: string;
+  jimok: FarmlandParcel["jimok"];
+  areaM2: number;
+  distanceM: number;
+  mapUrl: string | null;
+  roadviewUrl: string | null;
+}
+
+export interface ComplaintDraft {
+  /** 민원 제목 (지번 + 상호, 중립적 표현) */
+  title: string;
+  /** 수신처 */
+  agency: string;
+  /** 요지 3~4줄 */
+  bullets: string[];
+  /** 국민신문고·지자체 민원에 그대로 붙여 넣는 본문 (일반 텍스트) */
+  body: string;
+  /** 인접 필지별 참고 링크 */
+  parcels: ComplaintParcelLine[];
+  links: MapLinks;
+}
+
+export interface FieldReportOptions {
+  /** 생성 시각 ISO (없으면 현재 시각) */
+  generatedAt?: string;
+  /** 현장 확인 담당자 이름 (초안에는 기재하지 않고 체크리스트 머리말에만 표시) */
+  investigator?: string | null;
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+/** 후보 1건의 지자체 확인 요청(민원) 초안 — 법적 단정 없이 확인 요청 톤 */
+export function buildComplaintDraft(candidate: Candidate, options: FieldReportOptions = {}): ComplaintDraft {
+  const display = resolveDisplayName(candidate);
+  const links = candidateMapLinks(candidate, { name: display.name });
+  const vehicle = vehicleProfileOf(candidate);
+  const address =
+    candidate.address?.trim() ||
+    [candidate.sigunguName, candidate.legalDongName, candidate.jibun].filter(Boolean).join(" ");
+  const parcelLines: ComplaintParcelLine[] = (candidate.farmlands ?? []).map((parcel) => {
+    const parcelLinks = parcelMapLinks(parcel, { sigunguName: candidate.sigunguName });
+    return {
+      jibun: `${parcel.legalDongName} ${parcel.jibun}`.trim(),
+      jimok: parcel.jimok,
+      areaM2: round1(Number(parcel.areaM2) || 0),
+      distanceM: round1(Number(parcel.distanceM) || 0),
+      mapUrl: parcelLinks.mapUrl,
+      roadviewUrl: parcelLinks.roadviewUrl,
+    };
+  });
+
+  const title = `${candidate.sigunguName} ${candidate.legalDongName} ${candidate.jibun}${
+    display.hasName ? ` (${display.name})` : ""
+  } 인접 농지 이용 실태 확인 요청`;
+
+  const stats = candidate.farmlandStats;
+  const farmLine =
+    parcelLines.length > 0
+      ? `인접 농지 ${stats.total}필지 ${formatNumber(stats.areaM2, 1)}㎡ (전 ${stats.jeon} · 답 ${stats.dap} · 과 ${stats.gwa}${
+          stats.nearestM !== null && Number.isFinite(stats.nearestM) ? ` · 최근접 ${stats.nearestM}m` : ""
+        })`
+      : farmlandSummaryOf(candidate);
+
+  const bullets = [
+    `대상: ${address} — ${candidate.mainUseName}${
+      candidate.detailUseName ? ` / ${candidate.detailUseName}` : ""
+    } · 인허가 ${candidate.permitType} ${candidate.permitDate}`,
+    `인접 농지: ${farmLine}`,
+    "확인 요청: 인접 농지의 성토·포장 등 형질 변경, 차량 주차·야적, 농지전용 허가·지목 변경 이력",
+    "요청 사유: 공개 데이터(건축인허가 · 인접 농지 · 지도 실영업) 교차 분석에서 현장 확인이 필요한 정황이 확인됨",
+  ];
+
+  const lines: string[] = [];
+  lines.push("안녕하십니까.");
+  lines.push("");
+  lines.push(
+    "아래 토지와 인접한 시설의 이용 실태에 대해 확인을 요청드립니다. 공개 데이터를 교차 확인한 결과, 인접 농지의 이용 현황을 현장에서 확인할 필요가 있는 정황이 있어 연락드립니다.",
+  );
+  lines.push("");
+  lines.push("1. 대상 시설");
+  lines.push(`- 주소: ${address}`);
+  lines.push(`- 상호: ${display.name}${display.source === "poi" ? " (지도에서 확인된 상호)" : ""}`);
+  lines.push(
+    `- 용도: ${candidate.mainUseName}${candidate.detailUseName ? ` / ${candidate.detailUseName}` : ""}`,
+  );
+  lines.push(
+    `- 인허가: ${candidate.permitType} ${candidate.permitDate} · 대지 ${formatNumber(
+      candidate.platAreaM2,
+      1,
+    )}㎡ · 연면적 ${formatNumber(candidate.totalFloorAreaM2, 1)}㎡ · 지상 ${candidate.floorCount}층`,
+  );
+  if (candidate.pnu) lines.push(`- PNU: ${candidate.pnu}`);
+  lines.push("");
+
+  lines.push("2. 인접 농지 현황 (후보 필지 경계 기준 반경 내)");
+  if (parcelLines.length > 0) {
+    for (const parcel of parcelLines) {
+      lines.push(
+        `- ${candidate.sigunguName} ${parcel.jibun} (${parcel.jimok}, ${formatNumber(
+          parcel.areaM2,
+          1,
+        )}㎡, 경계에서 약 ${parcel.distanceM}m)`,
+      );
+    }
+    lines.push(
+      `- 합계 ${stats.total}필지 ${formatNumber(stats.areaM2, 1)}㎡${candidate.landSource === "farmmap" ? " (팜맵 항공영상 판독값 — 지적공부상 지목이 아닐 수 있음)" : ""}`,
+    );
+  } else {
+    lines.push(`- ${farmLine}`);
+    lines.push("- 인접 필지 정보는 조회되지 않아, 현장에서 지적도 기준으로 확인이 필요합니다.");
+  }
+  lines.push("");
+
+  lines.push("3. 확인 요청 사항");
+  lines.push("- 위 인접 농지에 성토, 아스콘·쇄석 포장 등 형질 변경이 있었는지");
+  lines.push("- 위 농지에 차량 주차 또는 자재·폐기물 야적이 이루어지고 있는지, 그 위치가 농지 경계 안인지");
+  lines.push("- 위 시설의 출입로·주차장·펜스 등이 농지전용 허가(또는 신고) 없이 조성되었는지");
+  lines.push("- 위 농지의 지목·이용 현황이 지적공부와 일치하는지, 최근 지목 변경 이력이 있는지");
+  lines.push("- 위반 사항이 확인될 경우 담당 부서의 조치 계획과 안내를 받을 수 있는지");
+  lines.push("");
+
+  lines.push("4. 참고 자료");
+  lines.push(`- 카카오맵: ${links.mapUrl ?? "-"}`);
+  if (links.roadviewUrl) {
+    lines.push(
+      `- 로드뷰: ${links.roadviewUrl}${
+        links.roadviewSource === "nearestFarmland" ? " (경계에 맞닿은 가장 가까운 인접 필지 좌표 기준)" : ""
+      }`,
+    );
+  }
+  for (const parcel of parcelLines) {
+    if (parcel.mapUrl) lines.push(`- ${parcel.jibun} 지도: ${parcel.mapUrl}`);
+  }
+  lines.push(
+    `- 교차 확인 자료: 건축인허가(건축물대장) · 인접 농지(${
+      candidate.landSource === "farmmap" ? "팜맵 판독" : candidate.landSource === "vworld" ? "연속지적도" : "공개 지적 데이터"
+    }) · 지도 실영업 확인${vehicle.sector ? ` (${vehicle.sector}, 차량 유입 ${VEHICLE_TIER_TEXT[vehicle.tier]})` : ""}`,
+  );
+  lines.push("");
+
+  lines.push(
+    "※ 위 내용은 공개 데이터를 교차 분석한 결과로, 위반 여부를 단정하지 않습니다. 현장 실태를 확인해 주시고, 확인 결과와 담당 부서의 안내를 받고자 합니다.",
+  );
+  lines.push("감사합니다.");
+
+  return {
+    title,
+    agency: agencyNameOf(candidate.sigunguName),
+    bullets,
+    body: lines.join("\n"),
+    parcels: parcelLines,
+    links,
+  };
+}
+
+export interface FieldReport {
+  generatedAt: string;
+  /** 대표 상호 (없으면 `(상호 없음)`) */
+  name: string;
+  title: string;
+  checklist: FieldCheckItem[];
+  checklistGroups: Array<{ group: FieldCheckGroup; items: FieldCheckItem[] }>;
+  /** 데이터에서 미리 확인한 참고 사항 */
+  notes: string[];
+  visitTip: string;
+  draft: ComplaintDraft;
+  links: MapLinks;
+  fileName: string;
+  markdown: string;
+}
+
+function cell(value: unknown): string {
+  const text = value === null || value === undefined ? "" : String(value);
+  return text.replace(/\|/g, "\\|").replace(/\n/g, " ");
+}
+
+function seoulDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso.slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+/** 화면에서 체크한 항목을 Markdown 체크박스(`- [x]`)로 반영한다 (복사·다운로드용). */
+export function markChecklistInMarkdown(
+  markdown: string,
+  items: FieldCheckItem[],
+  checkedKeys: Iterable<string>,
+): string {
+  const keys = new Set(checkedKeys);
+  let output = markdown;
+  for (const item of items) {
+    if (!keys.has(item.key)) continue;
+    output = output.replace(`- [ ] ${item.label}`, `- [x] ${item.label}`);
+  }
+  return output;
+}
+
+/** 다운로드 파일명: 현장확인_시군구_법정동_지번_YYYYMMDD.md */
+export function fieldReportFileName(
+  candidate: Pick<Candidate, "sigunguName" | "legalDongName" | "jibun">,
+  generatedAt: string = new Date().toISOString(),
+): string {
+  const safe = (value: string | null | undefined) =>
+    (value ?? "")
+      .trim()
+      .replace(/[\\/:*?"<>|]/g, "-")
+      .replace(/\s+/g, "");
+  const parts = ["현장확인", safe(candidate.sigunguName), safe(candidate.legalDongName), safe(candidate.jibun)].filter(
+    Boolean,
+  );
+  return `${parts.join("_")}_${seoulDate(generatedAt).replace(/-/g, "")}.md`;
+}
+
+/** 후보 1건의 현장 확인 리포트(체크리스트 + 민원 초안)를 만든다. */
+export function buildFieldReport(candidate: Candidate, options: FieldReportOptions = {}): FieldReport {
+  const generatedAt = options.generatedAt ?? new Date().toISOString();
+  const display = resolveDisplayName(candidate);
+  const links = candidateMapLinks(candidate, { name: display.name });
+  const vehicle = vehicleProfileOf(candidate);
+  const group = priorityGroupOf(candidate);
+  const parking = parkingEstimateOf(candidate);
+  const checklist = fieldChecklist(candidate);
+  const checklistGroups = groupFieldChecklist(checklist);
+  const draft = buildComplaintDraft(candidate, options);
+  const visitTip = visitTipOf(candidate);
+
+  const address =
+    candidate.address?.trim() ||
+    [candidate.sigunguName, candidate.legalDongName, candidate.jibun].filter(Boolean).join(" ");
+
+  const notes: string[] = [];
+  notes.push(`인접 농지: ${farmlandSummaryOf(candidate)}`);
+  notes.push(
+    `지도 실영업: ${DATA_STATUS_LABEL[candidate.poi.status]}${
+      candidate.poi.primaryName ? ` — ${candidate.poi.primaryName}` : ""
+    }${candidate.poi.primaryCategory ? ` (${candidate.poi.primaryCategory})` : ""}`,
+  );
+  notes.push(
+    `차량 유입: ${vehicle.label}${vehicle.sector ? ` · ${vehicle.sector}` : ""}${
+      vehicle.evidence ? ` (근거: ${vehicle.evidence})` : ""
+    }`,
+  );
+  if (parking) notes.push(`대지 안 주차 여유: ${parking.basis}`);
+  if (links.roadviewSource === "nearestFarmland") {
+    notes.push("로드뷰는 후보 필지 경계에 맞닿은 가장 가까운 인접 필지 좌표에서 열립니다(건물 좌표 미저장).");
+  }
+  if (candidate.landStatus && candidate.landStatus !== "verified") {
+    notes.push(`인접 농지 조회 상태: ${DATA_STATUS_LABEL[candidate.landStatus]} (가짜 필지 없음)`);
+  }
+
+  const title = `현장 확인 · 민원 초안 — ${candidate.sigunguName} ${candidate.legalDongName} ${candidate.jibun}${
+    display.hasName ? ` (${display.name})` : ""
+  }`;
+
+  const lines: string[] = [];
+  lines.push(`# ${title}`);
+  lines.push("");
+  lines.push(`- 생성 시각: ${formatDateTime(generatedAt)} (KST)`);
+  if (options.investigator) lines.push(`- 현장 확인 담당: ${options.investigator}`);
+  lines.push(
+    `- 후보: ${address} · ${candidate.mainUseName}${
+      candidate.detailUseName ? ` / ${candidate.detailUseName}` : ""
+    }`,
+  );
+  lines.push(
+    `- 점수: ${candidate.score.score}점 (${GRADE_LABEL[candidate.score.grade]}) · 정렬 단계: ${
+      PRIORITY_GROUP_LABEL[group]
+    }`,
+  );
+  lines.push(`- 차량 유입: ${vehicle.label}${vehicle.sector ? ` · ${vehicle.sector}` : ""}`);
+  lines.push("");
+  lines.push(
+    "> 이 문서는 공개 데이터 교차 분석으로 만든 **현장 확인 보조 자료**입니다. 위반 여부를 확정하지 않으며, 확인 결과는 관할 행정청의 사실관계 확인으로 정리됩니다.",
+  );
+  lines.push("");
+  lines.push("## 1. 대상 요약");
+  lines.push("");
+  lines.push("| 항목 | 값 |");
+  lines.push("|---|---|");
+  lines.push(`| 주소 | ${cell(address)} |`);
+  lines.push(`| 상호 | ${cell(display.name)}${display.source === "poi" ? " (지도 확인)" : ""} |`);
+  lines.push(`| 용도 | ${cell(candidate.mainUseName)}${candidate.detailUseName ? ` / ${cell(candidate.detailUseName)}` : ""} |`);
+  lines.push(`| 인허가 | ${candidate.permitType} ${candidate.permitDate} |`);
+  lines.push(`| 대지면적 | ${candidate.platAreaM2}㎡ (${candidate.platAreaPyeong}평) |`);
+  lines.push(`| 건축면적 | ${candidate.buildingAreaM2}㎡ · 지상 ${candidate.floorCount}층 |`);
+  lines.push(`| 연면적 | ${candidate.totalFloorAreaM2}㎡ |`);
+  lines.push(`| PNU | ${cell(candidate.pnu ?? "확인 필요")} |`);
+  lines.push(`| 인접 농지 | ${cell(farmlandSummaryOf(candidate))} |`);
+  lines.push(`| 지도 | ${links.mapUrl ? `[카카오맵](${links.mapUrl})` : "-"}${links.roadviewUrl ? ` · [로드뷰](${links.roadviewUrl})` : ""} |`);
+  lines.push("");
+
+  lines.push("**데이터에서 확인된 참고 사항**");
+  lines.push("");
+  for (const note of notes) lines.push(`- ${note}`);
+  lines.push("");
+
+  if (draft.parcels.length > 0) {
+    lines.push("**인접 필지**");
+    lines.push("");
+    lines.push("| 법정동·지번 | 지목 | 면적(㎡) | 거리(m) | 지도 |");
+    lines.push("|---|---|---:|---:|---|");
+    for (const parcel of draft.parcels) {
+      const parcelParts: string[] = [];
+      if (parcel.mapUrl) parcelParts.push(`[지도](${parcel.mapUrl})`);
+      if (parcel.roadviewUrl) parcelParts.push(`[로드뷰](${parcel.roadviewUrl})`);
+      lines.push(
+        `| ${cell(parcel.jibun)} | ${parcel.jimok} | ${formatNumber(parcel.areaM2, 1)} | ${parcel.distanceM} | ${
+          parcelParts.join(" · ") || "-"
+        } |`,
+      );
+    }
+    lines.push("");
+  }
+
+  lines.push("## 2. 현장 확인 체크리스트");
+  lines.push("");
+  lines.push(`> ${visitTip}`);
+  lines.push("");
+  for (const entry of checklistGroups) {
+    lines.push(`### ${entry.group}`);
+    lines.push("");
+    for (const item of entry.items) {
+      lines.push(`- [ ] ${item.label}`);
+      if (item.hint) lines.push(`  - 기준: ${item.hint}`);
+    }
+    lines.push("");
+  }
+
+  lines.push("## 3. 지자체 확인 요청(민원) 초안");
+  lines.push("");
+  lines.push(`- 수신: ${draft.agency} (또는 국민신문고 > 민원 신청)`);
+  lines.push(`- 제목: ${draft.title}`);
+  lines.push("");
+  lines.push("**요지**");
+  lines.push("");
+  for (const bullet of draft.bullets) lines.push(`- ${bullet}`);
+  lines.push("");
+  lines.push("**본문 (그대로 붙여넣기)**");
+  lines.push("");
+  lines.push("```text");
+  lines.push(draft.body);
+  lines.push("```");
+  lines.push("");
+
+  lines.push("## 4. 유의사항");
+  lines.push("");
+  lines.push("- 위반 여부는 단정하지 않았습니다. 현장 확인과 관할 행정청의 사실관계 확인 결과에 따라 정리하세요.");
+  lines.push("- 신고자 인적사항(이름·연락처)은 초안에 넣지 않았습니다. 제출 화면에서 직접 기입하세요.");
+  lines.push("- 사진·영상은 촬영 일시와 위치가 남도록 원본 그대로 첨부하는 편이 좋습니다.");
+  lines.push("- 포상금 요건·절차는 관할 지자체(또는 국민신문고) 안내를 확인하세요.");
+  lines.push("- 인접 농지 정보는 공개 지적/항공영상 판독값이므로, 지목·면적은 제출 전 지적도로 다시 확인하세요.");
+  lines.push("");
+
+  return {
+    generatedAt,
+    name: display.name,
+    title,
+    checklist,
+    checklistGroups,
+    notes,
+    visitTip,
+    draft,
+    links,
+    fileName: fieldReportFileName(candidate, generatedAt),
+    markdown: lines.join("\n"),
+  };
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { Candidate } from "@/lib/types";
 import { GradeBadge, Progress, SectionLabel, StatusBadge, VehicleBadge } from "./ui";
@@ -8,9 +8,21 @@ import { DATA_STATUS_LABEL, GRADE_LABEL, LAND_SOURCE_LABEL, M2_PER_PYEONG } from
 import { resolveDisplayName } from "@/lib/display-name";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { candidateMapLinks, parcelMapLinks } from "@/lib/map-links";
+import { buildFieldReport, markChecklistInMarkdown } from "@/lib/field-report";
 import { PRIORITY_GROUP_LABEL, priorityGroupOf, priorityIndexOf, priorityReasonOf, vehicleProfileOf } from "@/lib/priority";
 
 export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate | null; onClose: () => void }) {
+  /** 현장에서 체크한 항목 (내보낼 때 `- [x]`로 반영) */
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [showDraft, setShowDraft] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
+
+  useEffect(() => {
+    setChecked(new Set());
+    setShowDraft(false);
+    setCopyState("idle");
+  }, [candidate?.id]);
+
   useEffect(() => {
     if (!candidate) return;
     const handler = (event: KeyboardEvent) => {
@@ -31,6 +43,40 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
   const vehicle = vehicleProfileOf(candidate);
   const group = priorityGroupOf(candidate);
   const links = candidateMapLinks(candidate, { name: display.name });
+  const fieldReport = buildFieldReport(candidate);
+
+  const toggleCheck = (key: string) => {
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const reportMarkdown = () => markChecklistInMarkdown(fieldReport.markdown, fieldReport.checklist, checked);
+
+  const copyFieldReport = async () => {
+    try {
+      await navigator.clipboard.writeText(reportMarkdown());
+      setCopyState("copied");
+      setTimeout(() => setCopyState("idle"), 2200);
+    } catch {
+      setCopyState("error");
+    }
+  };
+
+  const downloadFieldReport = () => {
+    const blob = new Blob([reportMarkdown()], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = fieldReport.fileName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -361,6 +407,84 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                 </div>
               </div>
             )}
+          </section>
+
+          <section>
+            <div className="flex items-center justify-between">
+              <SectionLabel>현장 확인 체크리스트 · 민원 초안</SectionLabel>
+              <span className="mono text-[11px] text-ink-faint">
+                체크 {checked.size}/{fieldReport.checklist.length}
+              </span>
+            </div>
+            <p className="mt-2 text-[11.5px] leading-relaxed text-ink-faint">{fieldReport.visitTip}</p>
+            <div className="mt-3 space-y-4">
+              {fieldReport.checklistGroups.map((entry) => (
+                <div key={entry.group}>
+                  <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-dim">
+                    {entry.group}
+                  </div>
+                  <ul className="space-y-1.5">
+                    {entry.items.map((item) => {
+                      const isChecked = checked.has(item.key);
+                      return (
+                        <li key={item.key} className="panel-soft px-3 py-2">
+                          <label className="flex cursor-pointer items-start gap-2 text-[12px] leading-snug">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleCheck(item.key)}
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-emerald-500"
+                            />
+                            <span className={isChecked ? "text-ink-faint line-through" : "text-ink"}>{item.label}</span>
+                          </label>
+                          {item.hint ? (
+                            <p className="mt-1 pl-5 text-[10.5px] leading-relaxed text-ink-faint">{item.hint}</p>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setShowDraft((prev) => !prev)}
+                className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink"
+              >
+                {showDraft ? "민원 초안 접기" : "민원 초안 미리보기"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void copyFieldReport()}
+                className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink"
+              >
+                {copyState === "copied" ? "복사됨 ✓" : copyState === "error" ? "복사 실패" : "체크리스트+초안 복사"}
+              </button>
+              <button
+                type="button"
+                onClick={downloadFieldReport}
+                className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[12px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+              >
+                ⤓ .md 저장
+              </button>
+            </div>
+
+            {showDraft ? (
+              <div className="mt-3 overflow-hidden rounded-xl border border-line-soft bg-canvas/40">
+                <div className="border-b border-line-soft px-3 py-2 text-[11px] text-ink-faint">
+                  수신: {fieldReport.draft.agency} (또는 국민신문고) · 제목: {fieldReport.draft.title}
+                </div>
+                <pre className="max-h-72 overflow-auto whitespace-pre-wrap px-3 py-2.5 text-[11px] leading-relaxed text-ink-dim">
+                  {fieldReport.draft.body}
+                </pre>
+              </div>
+            ) : null}
+            <p className="mt-2 text-[10.5px] leading-relaxed text-ink-faint">
+              위반을 단정하지 않는 확인 요청 톤으로 작성됩니다. 신고자 인적사항은 초안에 넣지 않습니다.
+            </p>
           </section>
 
           <section className="panel-soft px-4 py-3 text-[11px] text-ink-faint">
