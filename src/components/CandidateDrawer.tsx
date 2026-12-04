@@ -6,19 +6,47 @@ import type { Candidate } from "@/lib/types";
 import { GradeBadge, Progress, SectionLabel, StatusBadge, VehicleBadge } from "./ui";
 import { DATA_STATUS_LABEL, GRADE_LABEL, LAND_SOURCE_LABEL, M2_PER_PYEONG } from "@/lib/constants";
 import { resolveDisplayName } from "@/lib/display-name";
-import { formatDateTime, formatNumber } from "@/lib/format";
+import { floorTextOf, formatDateTime, formatNumber } from "@/lib/format";
 import { candidateMapLinks, parcelMapLinks } from "@/lib/map-links";
-import { buildFieldReport, markChecklistInMarkdown } from "@/lib/field-report";
+import { EPEOPLE_URL, buildFieldReport } from "@/lib/field-report";
+import {
+  applyFieldNoteToMarkdown,
+  emptyFieldNote,
+  fieldNoteSummary,
+  fieldNoteUpdatedText,
+  getFieldNote,
+  kstDateString,
+  patchFieldNote,
+  readFieldNotes,
+  setFieldNote,
+  toggleFieldNoteCheck,
+  writeFieldNotes,
+  type FieldNote,
+  type FieldNotes,
+} from "@/lib/field-notes";
 import { PRIORITY_GROUP_LABEL, priorityGroupOf, priorityIndexOf, priorityReasonOf, vehicleProfileOf } from "@/lib/priority";
 
 export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate | null; onClose: () => void }) {
-  /** 현장에서 체크한 항목 (내보낼 때 `- [x]`로 반영) */
-  const [checked, setChecked] = useState<Set<string>>(new Set());
+  /** 후보 ID별 현장 방문 기록 (체크·방문일·주차·메모) — 브라우저 localStorage에 자동 저장 */
+  const [notes, setNotes] = useState<FieldNotes>({});
+  const [notesReady, setNotesReady] = useState(false);
+  const [storageBlocked, setStorageBlocked] = useState(false);
   const [showDraft, setShowDraft] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
 
+  // 처음 열 때 저장된 기록을 읽는다 (서버 렌더 단계에서는 localStorage 접근 없음)
   useEffect(() => {
-    setChecked(new Set());
+    setNotes(readFieldNotes());
+    setNotesReady(true);
+  }, []);
+
+  // 바뀐 기록을 즉시 저장한다 (서버 왕복·과금 없음)
+  useEffect(() => {
+    if (!notesReady) return;
+    setStorageBlocked(!writeFieldNotes(notes));
+  }, [notes, notesReady]);
+
+  useEffect(() => {
     setShowDraft(false);
     setCopyState("idle");
   }, [candidate?.id]);
@@ -44,17 +72,25 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
   const group = priorityGroupOf(candidate);
   const links = candidateMapLinks(candidate, { name: display.name });
   const fieldReport = buildFieldReport(candidate);
+  const note = getFieldNote(notes, candidate.id);
+  const checkTotal = fieldReport.checklist.length;
+  const noteSummary = fieldNoteSummary(note, checkTotal);
+  const noteSavedAt = fieldNoteUpdatedText(note);
 
-  const toggleCheck = (key: string) => {
-    setChecked((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const updateNote = (updater: (current: FieldNote) => FieldNote) => {
+    setNotes((prev) => setFieldNote(prev, candidate.id, updater(getFieldNote(prev, candidate.id))));
   };
 
-  const reportMarkdown = () => markChecklistInMarkdown(fieldReport.markdown, fieldReport.checklist, checked);
+  const toggleCheck = (key: string) => updateNote((current) => toggleFieldNoteCheck(current, key));
+
+  const resetNote = () => {
+    const confirmed =
+      typeof window === "undefined" || window.confirm("이 후보의 체크·방문 기록을 지울까요? (다른 후보 기록은 그대로)");
+    if (!confirmed) return;
+    setNotes((prev) => setFieldNote(prev, candidate.id, emptyFieldNote()));
+  };
+
+  const reportMarkdown = () => applyFieldNoteToMarkdown(fieldReport.markdown, fieldReport.checklist, note);
 
   const copyFieldReport = async () => {
     try {
@@ -173,7 +209,7 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
               </div>
               <div>
                 <dt className="text-ink-faint">층수</dt>
-                <dd className="mono mt-0.5 text-ink">지상 {candidate.floorCount}층</dd>
+                <dd className="mono mt-0.5 text-ink">{floorTextOf(candidate.floorCount) ?? "-"}</dd>
               </div>
             </dl>
           </section>
@@ -413,10 +449,85 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
             <div className="flex items-center justify-between">
               <SectionLabel>현장 확인 체크리스트 · 민원 초안</SectionLabel>
               <span className="mono text-[11px] text-ink-faint">
-                체크 {checked.size}/{fieldReport.checklist.length}
+                체크 {note.checkedKeys.length}/{checkTotal}
               </span>
             </div>
             <p className="mt-2 text-[11.5px] leading-relaxed text-ink-faint">{fieldReport.visitTip}</p>
+
+            <div className="panel-soft mt-3 space-y-2.5 px-3.5 py-3 text-[12px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-ink">현장 방문 기록</span>
+                <span className="text-[10.5px] text-ink-faint">
+                  {storageBlocked ? "저장 차단됨 — 브라우저 저장 공간을 확인" : "이 브라우저에 자동 저장"}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor={`visit-date-${candidate.id}`} className="w-24 shrink-0 text-ink-dim">
+                  방문일
+                </label>
+                <input
+                  id={`visit-date-${candidate.id}`}
+                  type="date"
+                  value={note.visitDate ?? ""}
+                  onChange={(event) =>
+                    updateNote((current) => patchFieldNote(current, { visitDate: event.target.value || null }))
+                  }
+                  className="rounded-md border border-line bg-canvas px-2 py-1 text-[12px] text-ink"
+                />
+                <button
+                  type="button"
+                  onClick={() => updateNote((current) => patchFieldNote(current, { visitDate: kstDateString() }))}
+                  className="rounded-md border border-line px-2 py-1 text-[11px] text-ink-dim hover:bg-white/5 hover:text-ink"
+                >
+                  오늘
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor={`parking-count-${candidate.id}`} className="w-24 shrink-0 text-ink-dim">
+                  동시 주차 대수
+                </label>
+                <input
+                  id={`parking-count-${candidate.id}`}
+                  type="text"
+                  inputMode="numeric"
+                  value={note.parkingCount ?? ""}
+                  placeholder="예: 5"
+                  onChange={(event) =>
+                    updateNote((current) => patchFieldNote(current, { parkingCount: event.target.value || null }))
+                  }
+                  className="mono w-20 rounded-md border border-line bg-canvas px-2 py-1 text-[12px] text-ink"
+                />
+                <span className="text-[10.5px] text-ink-faint">현장에서 센 차량 수 (기준값과 비교)</span>
+              </div>
+              <div className="flex items-start gap-2">
+                <label htmlFor={`memo-${candidate.id}`} className="w-24 shrink-0 pt-1 text-ink-dim">
+                  현장 메모
+                </label>
+                <textarea
+                  id={`memo-${candidate.id}`}
+                  rows={3}
+                  value={note.memo ?? ""}
+                  placeholder="건물주·직원 설명, 야적물 종류, 사진 번호 등"
+                  onChange={(event) =>
+                    updateNote((current) => patchFieldNote(current, { memo: event.target.value || null }))
+                  }
+                  className="min-h-[64px] flex-1 rounded-md border border-line bg-canvas px-2 py-1.5 text-[12px] leading-relaxed text-ink"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
+                <span className="mono text-[10.5px] leading-relaxed text-ink-faint">
+                  {noteSummary}
+                  {noteSavedAt ? ` · 저장 ${noteSavedAt}` : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={resetNote}
+                  className="rounded-md border border-line px-2 py-0.5 text-[10.5px] text-ink-faint hover:bg-white/5 hover:text-rose-300"
+                >
+                  기록 지우기
+                </button>
+              </div>
+            </div>
             <div className="mt-3 space-y-4">
               {fieldReport.checklistGroups.map((entry) => (
                 <div key={entry.group}>
@@ -425,7 +536,7 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                   </div>
                   <ul className="space-y-1.5">
                     {entry.items.map((item) => {
-                      const isChecked = checked.has(item.key);
+                      const isChecked = note.checkedKeys.includes(item.key);
                       return (
                         <li key={item.key} className="panel-soft px-3 py-2">
                           <label className="flex cursor-pointer items-start gap-2 text-[12px] leading-snug">
@@ -475,7 +586,15 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
             {showDraft ? (
               <div className="mt-3 overflow-hidden rounded-xl border border-line-soft bg-canvas/40">
                 <div className="border-b border-line-soft px-3 py-2 text-[11px] text-ink-faint">
-                  수신: {fieldReport.draft.agency} (또는 국민신문고) · 제목: {fieldReport.draft.title}
+                  수신: {fieldReport.draft.agency} · 제목: {fieldReport.draft.title} · 제출:{" "}
+                  <a
+                    href={EPEOPLE_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-emerald-300 hover:underline"
+                  >
+                    국민신문고
+                  </a>
                 </div>
                 <pre className="max-h-72 overflow-auto whitespace-pre-wrap px-3 py-2.5 text-[11px] leading-relaxed text-ink-dim">
                   {fieldReport.draft.body}

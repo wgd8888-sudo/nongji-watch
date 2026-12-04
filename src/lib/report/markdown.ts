@@ -1,6 +1,6 @@
 import type { Candidate, DataMode, PipelineOptions } from "../types";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "../constants";
-import { formatDateTime } from "../format";
+import { formatDateTime, floorTextOf } from "../format";
 import { resolveDisplayName } from "../display-name";
 import { candidateMapLinks, parcelMapLinks, type MapLinks } from "../map-links";
 import {
@@ -121,8 +121,11 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
     lines.push(`- PNU: ${candidate.pnu ?? "확인 필요"}`);
     lines.push(`- 용도: ${candidate.mainUseName}${candidate.detailUseName ? ` / ${candidate.detailUseName}` : ""}`);
     lines.push(`- 인허가: ${candidate.permitType} ${candidate.permitDate}`);
+    const floors = floorTextOf(candidate.floorCount);
     lines.push(
-      `- 대지 ${candidate.platAreaM2}㎡ (${candidate.platAreaPyeong}평) / 연면적 ${candidate.totalFloorAreaM2}㎡ / 지상 ${candidate.floorCount}층`,
+      `- 대지 ${candidate.platAreaM2}㎡ (${candidate.platAreaPyeong}평) / 연면적 ${candidate.totalFloorAreaM2}㎡${
+        floors ? ` / ${floors}` : ""
+      }`,
     );
     lines.push(
       `- 지도 검증: ${DATA_STATUS_LABEL[candidate.poi.status]}${

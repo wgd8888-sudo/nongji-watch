@@ -3,6 +3,7 @@ import {
   agencyNameOf,
   buildComplaintDraft,
   buildFieldReport,
+  EPEOPLE_URL,
   farmlandSummaryOf,
   fieldChecklist,
   fieldReportFileName,
@@ -253,6 +254,17 @@ describe("지자체 민원 초안", () => {
     expect(agencyNameOf("진천군")).toBe("진천군청 농지 담당 부서");
     expect(agencyNameOf("음성군")).toBe("음성군청 농지 담당 부서");
     expect(agencyNameOf("")).toContain("관할");
+  });
+
+  it("민원 초안과 리포트에 국민신문고 제출 링크를 넣는다", () => {
+    const draft = buildComplaintDraft(candidate());
+    expect(EPEOPLE_URL).toBe("https://www.epeople.go.kr");
+    expect(draft.body).toContain(`국민신문고(민원 신청): ${EPEOPLE_URL}`);
+    expect(draft.body).toContain("4. 참고 자료");
+
+    const report = buildFieldReport(candidate(), { generatedAt: "2026-12-04T02:05:00.000Z" });
+    expect(report.markdown).toContain(`- 수신: 진천군청 농지 담당 부서 (또는 [국민신문고](${EPEOPLE_URL}) > 민원 신청)`);
+    expect(report.markdown).toContain("국민신문고(https://www.epeople.go.kr)에서 할 수 있습니다");
   });
 
   it("위반을 단정하는 표현을 쓰지 않는다", () => {

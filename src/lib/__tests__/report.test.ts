@@ -188,6 +188,16 @@ describe("Markdown 리포트", () => {
     expect(md).not.toContain("⚠️ 일부 또는 전체 데이터가 목업입니다");
   });
 
+  it("층수가 없거나 0이면 `지상 0층`을 적지 않는다", () => {
+    const zero = buildMarkdownReport([candidate({ floorCount: 0 })], { dataMode: "live" });
+    expect(zero).not.toContain("지상 0층");
+    expect(zero).not.toContain("0층");
+    expect(zero).toContain("연면적 214.6㎡");
+
+    const twoFloors = buildMarkdownReport([candidate({ floorCount: 2 })], { dataMode: "live" });
+    expect(twoFloors).toContain("연면적 214.6㎡ / 지상 2층");
+  });
+
   it("차량 유입과 정렬 기준을 리포트에 적는다", () => {
     const md = buildMarkdownReport([candidate()], { dataMode: "live" });
     expect(md).toContain("정렬: ① 실영업 검증 + 차량유입 높은 업종");

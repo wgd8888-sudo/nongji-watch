@@ -38,3 +38,13 @@ export function formatDateOnly(iso: string | null | undefined): string {
 export function percent(value: number): string {
   return `${Math.round(value * 100)}%`;
 }
+
+/**
+ * 층수 표기 — 원천(건축물대장)에 층수가 없거나 0이면 `지상 0층` 대신 null을 돌려 표기를 생략한다.
+ * 리포트·민원 초안·드로어가 같은 규칙을 쓰도록 한 곳에 둔다.
+ */
+export function floorTextOf(floorCount: number | null | undefined): string | null {
+  const floors = Number(floorCount);
+  if (!Number.isFinite(floors) || floors <= 0) return null;
+  return `지상 ${floors}층`;
+}

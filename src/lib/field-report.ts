@@ -2,7 +2,7 @@ import type { Candidate, FarmlandParcel } from "./types";
 import { DATA_STATUS_LABEL, GRADE_LABEL, M2_PER_PYEONG } from "./constants";
 import { resolveDisplayName } from "./display-name";
 import { candidateMapLinks, parcelMapLinks, type MapLinks } from "./map-links";
-import { formatDateTime, formatNumber } from "./format";
+import { floorTextOf, formatDateTime, formatNumber } from "./format";
 import {
   PRIORITY_GROUP_LABEL,
   VEHICLE_TIER_TEXT,
@@ -22,6 +22,12 @@ import {
 
 /** 주차 1대당 필요한 면적(주차면 + 통로) — 대지 여유면적으로 수용 대수를 가늠하는 기준 */
 export const PARKING_AREA_PER_CAR_M2 = 30;
+
+/** 현장 체크리스트 항목 수 (17항목 고정 — 요약 문구·저장 기록의 분모) */
+export const FIELD_CHECK_ITEMS_COUNT = 17;
+
+/** 민원 제출 창구 — 국민신문고 (무료, 회원가입 없이 본인확인 후 접수) */
+export const EPEOPLE_URL = "https://www.epeople.go.kr";
 
 /** 체크리스트 묶음 (출력 순서 고정) */
 export type FieldCheckGroup = "성토·포장" | "주차·야적" | "출입로·시설" | "차량" | "기록";
@@ -298,13 +304,6 @@ function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-/** 층수 문구 (원천에 층수가 없거나 0이면 생략) */
-function floorTextOf(candidate: Pick<Candidate, "floorCount">): string | null {
-  const floors = Number(candidate.floorCount);
-  if (!Number.isFinite(floors) || floors <= 0) return null;
-  return `지상 ${floors}층`;
-}
-
 /** 인접 필지의 법정동 표기 — 같은 법정동코드면 후보의 리 단위 이름을 쓴다(팜맵이 읍면 단위로 줄 수 있음) */
 function parcelDongNameOf(
   candidate: Pick<Candidate, "legalDongCode" | "legalDongName">,
@@ -375,7 +374,7 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
       candidate.platAreaM2,
       1,
     )}㎡ · 연면적 ${formatNumber(candidate.totalFloorAreaM2, 1)}㎡${
-      floorTextOf(candidate) ? ` · ${floorTextOf(candidate)}` : ""
+      floorTextOf(candidate.floorCount) ? ` · ${floorTextOf(candidate.floorCount)}` : ""
     }`,
   );
   if (candidate.pnu) lines.push(`- PNU: ${candidate.pnu}`);
@@ -409,6 +408,7 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
   lines.push("");
 
   lines.push("4. 참고 자료");
+  lines.push(`- 국민신문고(민원 신청): ${EPEOPLE_URL} — 위 본문을 그대로 붙여 넣어 접수할 수 있습니다.`);
   lines.push(`- 카카오맵: ${links.mapUrl ?? "-"}`);
   if (links.roadviewUrl) {
     lines.push(
@@ -576,7 +576,9 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
   lines.push(`| 용도 | ${cell(candidate.mainUseName)}${candidate.detailUseName ? ` / ${cell(candidate.detailUseName)}` : ""} |`);
   lines.push(`| 인허가 | ${candidate.permitType} ${candidate.permitDate} |`);
   lines.push(`| 대지면적 | ${candidate.platAreaM2}㎡ (${candidate.platAreaPyeong}평) |`);
-  lines.push(`| 건축면적 | ${candidate.buildingAreaM2}㎡${floorTextOf(candidate) ? ` · ${floorTextOf(candidate)}` : ""} |`);
+  lines.push(
+    `| 건축면적 | ${candidate.buildingAreaM2}㎡${floorTextOf(candidate.floorCount) ? ` · ${floorTextOf(candidate.floorCount)}` : ""} |`,
+  );
   lines.push(`| 연면적 | ${candidate.totalFloorAreaM2}㎡ |`);
   lines.push(`| PNU | ${cell(candidate.pnu ?? "확인 필요")} |`);
   lines.push(`| 인접 농지 | ${cell(farmlandSummaryOf(candidate))} |`);
@@ -622,7 +624,7 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
 
   lines.push("## 3. 지자체 확인 요청(민원) 초안");
   lines.push("");
-  lines.push(`- 수신: ${draft.agency} (또는 국민신문고 > 민원 신청)`);
+  lines.push(`- 수신: ${draft.agency} (또는 [국민신문고](${EPEOPLE_URL}) > 민원 신청)`);
   lines.push(`- 제목: ${draft.title}`);
   lines.push("");
   lines.push("**요지**");
@@ -641,6 +643,7 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
   lines.push("- 위반 여부는 단정하지 않았습니다. 현장 확인과 관할 행정청의 사실관계 확인 결과에 따라 정리하세요.");
   lines.push("- 신고자 인적사항(이름·연락처)은 초안에 넣지 않았습니다. 제출 화면에서 직접 기입하세요.");
   lines.push("- 사진·영상은 촬영 일시와 위치가 남도록 원본 그대로 첨부하는 편이 좋습니다.");
+  lines.push("- 제출은 관할 시군구청 민원실 또는 국민신문고(https://www.epeople.go.kr)에서 할 수 있습니다.");
   lines.push("- 포상금 요건·절차는 관할 지자체(또는 국민신문고) 안내를 확인하세요.");
   lines.push("- 인접 농지 정보는 공개 지적/항공영상 판독값이므로, 지목·면적은 제출 전 지적도로 다시 확인하세요.");
   lines.push("");
