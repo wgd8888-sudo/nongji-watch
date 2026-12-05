@@ -130,3 +130,161 @@ body {
     font-size: 10pt;
   }
 }
+
+/* ── 후보 상세 드로어의 인쇄 / PDF 저장 ─────────────────────────────
+   인쇄용 문서는 document.body에 따로 붙고(`.field-print-root`), 드로어가 열려 있는 동안
+   body.nongji-print-field 가 붙는다. 인쇄할 때는 그 문서만 남기고 화면 요소를 모두 숨긴다. */
+.field-print-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+
+  body.nongji-print-field > * {
+    display: none !important;
+  }
+
+  body.nongji-print-field > .field-print-root {
+    display: block !important;
+  }
+
+  .field-print-root {
+    color: #111 !important;
+    background: #fff !important;
+    font-family: var(--font-sans);
+    font-size: 10pt;
+    line-height: 1.5;
+  }
+
+  .field-print-root .print-head {
+    border-bottom: 2px solid #333;
+    padding-bottom: 5pt;
+    margin-bottom: 8pt;
+  }
+
+  .field-print-root .print-kicker {
+    margin: 0 0 3pt;
+    font-size: 8pt;
+    letter-spacing: 0.04em;
+    color: #555 !important;
+  }
+
+  .field-print-root .print-h1 {
+    margin: 0 0 3pt;
+    font-size: 17pt;
+    font-weight: 700;
+    color: #111 !important;
+  }
+
+  .field-print-root .print-meta {
+    margin: 0 0 1.5pt;
+    font-size: 9pt;
+    color: #333 !important;
+  }
+
+  .field-print-root .print-section {
+    margin-top: 11pt;
+  }
+
+  .field-print-root .print-h2 {
+    margin: 0 0 5pt;
+    padding-bottom: 2pt;
+    border-bottom: 1px solid #999;
+    font-size: 11.5pt;
+    font-weight: 700;
+    color: #111 !important;
+  }
+
+  .field-print-root .print-h3 {
+    margin: 7pt 0 2pt;
+    font-size: 10pt;
+    font-weight: 700;
+    color: #111 !important;
+  }
+
+  .field-print-root .print-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 9.5pt;
+  }
+
+  .field-print-root .print-table th,
+  .field-print-root .print-table td {
+    border: 1px solid #bbb;
+    padding: 3pt 5pt;
+    vertical-align: top;
+    text-align: left;
+    color: #111 !important;
+  }
+
+  .field-print-root .print-table th {
+    width: 20%;
+    background: #f3f4f6 !important;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .field-print-root .print-url {
+    font-family: var(--font-mono);
+    font-size: 8pt;
+    word-break: break-all;
+  }
+
+  .field-print-root .print-pre {
+    white-space: pre-wrap;
+  }
+
+  .field-print-root .print-hint {
+    color: #444 !important;
+    font-size: 8.5pt;
+  }
+
+  .field-print-root .print-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .field-print-root .print-check {
+    display: flex;
+    gap: 5pt;
+    margin: 1.5pt 0;
+    font-size: 9.5pt;
+    break-inside: avoid;
+  }
+
+  .field-print-root .print-box {
+    flex: none;
+    font-size: 11pt;
+    line-height: 1.2;
+  }
+
+  .field-print-root .print-draft {
+    margin-top: 5pt;
+    padding: 6pt 8pt;
+    border: 1px solid #bbb;
+    font-size: 9pt;
+    white-space: pre-wrap;
+    color: #111 !important;
+  }
+
+  .field-print-root .print-avoid-break {
+    break-inside: avoid;
+  }
+
+  .field-print-root .print-foot {
+    margin-top: 12pt;
+    padding-top: 5pt;
+    border-top: 1px solid #999;
+    font-size: 8pt;
+    color: #444 !important;
+  }
+
+  .field-print-root .print-foot p {
+    margin: 0 0 3pt;
+  }
+}

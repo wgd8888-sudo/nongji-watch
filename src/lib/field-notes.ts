@@ -286,6 +286,184 @@ export function applyFieldNoteToMarkdown(
   return output;
 }
 
+/** 백업 파일 식별자 (다른 JSON과 구분) */
+export const FIELD_NOTE_BACKUP_APP = "nongji-watch";
+export const FIELD_NOTE_BACKUP_KIND = "field-notes-backup";
+
+/** 기록이 바뀌었을 때 화면끼리 알리는 브라우저 이벤트 (가져오기 → 드로어 새로고침) */
+export const FIELD_NOTES_EVENT = "nongji:field-notes-changed";
+
+/** 저장된 기록이 몇 건인지 (화면 배지·백업 안내) */
+export function countFieldNotes(notes: FieldNotes): number {
+  return Object.keys(notes).length;
+}
+
+/** 백업 파일명: 농지워치_현장기록_백업_YYYYMMDD.json */
+export function fieldNotesBackupFileName(exportedAt: string = new Date().toISOString()): string {
+  const date = kstDateString(new Date(exportedAt)) || exportedAt.slice(0, 10);
+  return `농지워치_현장기록_백업_${date.replace(/-/g, "")}.json`;
+}
+
+/**
+ * 현장 기록 전체를 백업 JSON 문자열로 만든다 (브라우저 초기화·기기 이전 대비).
+ * 저장 포맷(`{version, notes}`)을 그대로 품고, 사람이 열어 봐도 알아볼 수 있게 머리말을 붙인다.
+ */
+export function buildFieldNotesBackup(
+  notes: FieldNotes,
+  exportedAt: string = new Date().toISOString(),
+): string {
+  const ordered: FieldNotes = {};
+  for (const id of Object.keys(notes).sort()) {
+    if (!isCandidateId(id)) continue;
+    const note = normalizeFieldNote(notes[id]);
+    if (isFieldNoteEmpty(note)) continue;
+    ordered[id] = note;
+  }
+  return JSON.stringify(
+    {
+      app: FIELD_NOTE_BACKUP_APP,
+      kind: FIELD_NOTE_BACKUP_KIND,
+      version: FIELD_NOTE_VERSION,
+      exportedAt,
+      noteCount: Object.keys(ordered).length,
+      notes: ordered,
+    },
+    null,
+    2,
+  );
+}
+
+export interface FieldNotesImportResult {
+  notes: FieldNotes;
+  /** 파일에서 읽어 들인(정상) 기록 수 */
+  parsed: number;
+  /** 형식이 맞지 않아 건너뛴 항목 수 */
+  skipped: number;
+  /** 파일 전체를 읽지 못했을 때의 안내 (성공이면 null) */
+  error: string | null;
+}
+
+/**
+ * 백업 JSON을 읽는다. 두 형식을 모두 받는다.
+ * - 백업 파일: `{ app, kind, version, exportedAt, notes: { id: note } }`
+ * - 저장소 원본: `{ version, notes: { id: note } }`
+ * 깨진 항목은 버리고 몇 건을 건너뛰었는지 함께 돌려준다(기존 기록은 건드리지 않는다).
+ */
+export function parseFieldNotesBackup(raw: string | null | undefined): FieldNotesImportResult {
+  const empty: FieldNotesImportResult = { notes: {}, parsed: 0, skipped: 0, error: null };
+  if (!raw || !raw.trim()) return { ...empty, error: "파일이 비어 있습니다." };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ...empty, error: "JSON을 읽지 못했습니다. 백업 파일(.json)인지 확인해 주세요." };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ...empty, error: "백업 파일 형식이 아닙니다." };
+  }
+
+  const container = parsed as { version?: unknown; notes?: unknown; kind?: unknown; app?: unknown };
+  if (container.kind !== undefined && container.kind !== FIELD_NOTE_BACKUP_KIND) {
+    return { ...empty, error: "농지워치 현장 기록 백업 파일이 아닙니다." };
+  }
+  if (container.version !== undefined && container.version !== FIELD_NOTE_VERSION) {
+    return { ...empty, error: `지원하지 않는 백업 버전입니다(${String(container.version)}).` };
+  }
+  const entries = container.notes;
+  if (!entries || typeof entries !== "object" || Array.isArray(entries)) {
+    return { ...empty, error: "백업 파일에 기록(notes)이 없습니다." };
+  }
+
+  const notes: FieldNotes = {};
+  let skipped = 0;
+  for (const [id, value] of Object.entries(entries as Record<string, unknown>)) {
+    if (!isCandidateId(id)) {
+      skipped += 1;
+      continue;
+    }
+    const note = normalizeFieldNote(value);
+    if (isFieldNoteEmpty(note)) {
+      skipped += 1;
+      continue;
+    }
+    notes[id] = note;
+  }
+
+  return { notes, parsed: Object.keys(notes).length, skipped, error: null };
+}
+
+export interface FieldNotesMergeStats {
+  /** 새로 추가된 후보 기록 */
+  added: number;
+  /** 가져온 파일이 더 최신이라 교체된 기록 */
+  updated: number;
+  /** 브라우저에 있던 기록이 더 최신이라 그대로 둔 기록 */
+  kept: number;
+  /** 저장 시각이 같거나 없어 항목을 합친 기록 */
+  merged: number;
+}
+
+function updatedTimeOf(note: FieldNote): number {
+  if (!note.updatedAt) return 0;
+  const time = Date.parse(note.updatedAt);
+  return Number.isFinite(time) ? time : 0;
+}
+
+/** 같은 시각(또는 시각 없음)일 때 필드 단위로 안전하게 합친다 — 기존 값을 우선하고 빈 칸만 채운다. */
+function mergeNoteFields(base: FieldNote, incoming: FieldNote, now?: string): FieldNote {
+  const checkedKeys = [...base.checkedKeys];
+  for (const key of incoming.checkedKeys) {
+    if (!checkedKeys.includes(key)) checkedKeys.push(key);
+  }
+  return normalizeFieldNote({
+    checkedKeys,
+    visitDate: base.visitDate ?? incoming.visitDate,
+    parkingCount: base.parkingCount ?? incoming.parkingCount,
+    memo: base.memo ?? incoming.memo,
+    updatedAt: now ?? base.updatedAt ?? incoming.updatedAt ?? null,
+  });
+}
+
+/**
+ * 백업 기록을 브라우저의 기존 기록과 병합한다.
+ * - 후보별로 `updatedAt`이 더 최신인 쪽을 남긴다(오래된 백업으로 덮어쓰지 않는다).
+ * - 시각이 같거나 양쪽 다 없으면 체크는 합집합, 방문일·주차·메모는 기존 값이 빈 칸만 채운다.
+ */
+export function mergeFieldNotes(
+  base: FieldNotes,
+  incoming: FieldNotes,
+  now?: string,
+): { notes: FieldNotes; stats: FieldNotesMergeStats } {
+  const notes: FieldNotes = { ...base };
+  const stats: FieldNotesMergeStats = { added: 0, updated: 0, kept: 0, merged: 0 };
+
+  for (const [id, rawIncoming] of Object.entries(incoming)) {
+    if (!isCandidateId(id)) continue;
+    const incomingNote = normalizeFieldNote(rawIncoming);
+    if (isFieldNoteEmpty(incomingNote)) continue;
+    const current = notes[id];
+    if (!current) {
+      notes[id] = incomingNote;
+      stats.added += 1;
+      continue;
+    }
+    const baseTime = updatedTimeOf(current);
+    const incomingTime = updatedTimeOf(incomingNote);
+    if (incomingTime > baseTime) {
+      notes[id] = incomingNote;
+      stats.updated += 1;
+    } else if (baseTime > incomingTime) {
+      stats.kept += 1;
+    } else {
+      notes[id] = mergeNoteFields(current, incomingNote, now);
+      stats.merged += 1;
+    }
+  }
+
+  return { notes, stats };
+}
+
 /** 저장된 기록 읽기 (실패하면 빈 묶음) */
 export function readFieldNotes(storage: FieldNoteStorage | null = browserFieldNoteStorage()): FieldNotes {
   if (!storage) return {};
@@ -307,5 +485,18 @@ export function writeFieldNotes(
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * 같은 화면 안의 다른 컴포넌트(드로어)에 기록이 바뀌었음을 알린다.
+ * 가져오기처럼 저장소를 직접 바꾼 뒤 호출한다. 브라우저가 없으면 조용히 넘어간다.
+ */
+export function notifyFieldNotesChanged(): void {
+  try {
+    if (typeof window === "undefined") return;
+    window.dispatchEvent(new Event(FIELD_NOTES_EVENT));
+  } catch {
+    // 이벤트를 막는 브라우저에서도 화면은 계속 동작한다.
   }
 }

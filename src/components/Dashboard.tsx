@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Candidate, DataMode, DataStatus, Region, RunSummary } from "@/lib/types";
 import { CandidateDrawer } from "./CandidateDrawer";
+import { FieldNotesBackup } from "./FieldNotesBackup";
 import { NearbyRegionPicker } from "./NearbyRegionPicker";
 import { EmptyState, GradeBadge, ScoreDial, Spinner, StatCard, StatusBadge, VehicleBadge } from "./ui";
 import { formatDateTime, formatNumber } from "@/lib/format";
@@ -298,7 +299,8 @@ export function Dashboard() {
             소규모 근린생활시설 · 인접 전·답·과 필지 · 지도 실영업 여부를 교차 분석한 현장 확인 대상입니다.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <FieldNotesBackup />
           {lastUpdated ? (
             <span className="text-[11px] text-ink-faint">최근 수집 {formatDateTime(lastUpdated)}</span>
           ) : null}

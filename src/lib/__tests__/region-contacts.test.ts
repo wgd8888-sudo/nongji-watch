@@ -1,0 +1,165 @@
+import { describe, expect, it } from "vitest";
+import {
+  REGION_CONTACT_DISCLAIMER,
+  agencyOfficeNameOf,
+  regionContactLine,
+  regionContactNote,
+  regionContactOf,
+} from "../region-contacts";
+import { buildComplaintDraft, buildFieldReport } from "../field-report";
+import type { Candidate } from "../types";
+
+function candidate(overrides: Partial<Candidate> = {}): Candidate {
+  return {
+    id: "4375025330103790000",
+    pnu: "4375025330103790000",
+    sigunguCode: "43750",
+    sigunguName: "진천군",
+    legalDongCode: "4375025330",
+    legalDongName: "용몽리",
+    jibun: "379",
+    address: "충청북도 진천군 덕산읍 용몽리 379번지",
+    buildingName: "(상호 없음)",
+    mainUseName: "제1종근린생활시설",
+    detailUseName: "휴게음식점",
+    permitType: "허가",
+    permitDate: "2025-08-01",
+    platAreaM2: 210.5,
+    totalFloorAreaM2: 180.2,
+    buildingAreaM2: 90.1,
+    floorCount: 0,
+    platAreaPyeong: 63.7,
+    poi: {
+      status: "verified",
+      matchedCount: 1,
+      respondedCount: 1,
+      primaryName: "천씨씨커피 진천덕산점",
+      primaryCategory: "음식점 > 카페 > 커피전문점",
+      primaryCategoryGroupCode: "CE7",
+      providers: [],
+      checkedAt: "2026-12-01T00:00:00.000Z",
+    },
+    farmlands: [],
+    farmlandStats: { total: 0, jeon: 0, dap: 0, gwa: 0, areaM2: 0, nearestM: null },
+    landSource: "farmmap",
+    score: { score: 61, grade: "high", factors: [] },
+    sourceStatus: "verified",
+    landStatus: "verified",
+    firstSeenAt: "2026-12-01T00:00:00.000Z",
+    lastSeenAt: "2026-12-01T00:00:00.000Z",
+    seenCount: 1,
+    lastRunId: "run-1",
+    ...overrides,
+  };
+}
+
+describe("시군구 담당 부서·대표전화", () => {
+  it("기본 지역(진천군·음성군)은 부서명과 전화번호가 채워진다", () => {
+    const jincheon = regionContactOf("진천군");
+    expect(jincheon.matched).toBe(true);
+    expect(jincheon.agency).toBe("진천군청");
+    expect(jincheon.department).toBe("농업정책과");
+    expect(jincheon.departmentPhone).toBe("043-539-3500");
+    expect(jincheon.phone).toBe("043-539-3114");
+    expect(regionContactLine(jincheon)).toBe("진천군청 농업정책과 (043-539-3500)");
+
+    const eumseong = regionContactOf("음성군");
+    expect(eumseong.department).toBe("농정과");
+    expect(regionContactLine(eumseong)).toBe("음성군청 농정과 (043-871-3114)");
+    expect(regionContactNote(eumseong)).toContain("농지전용");
+  });
+
+  it("등록되지 않은 시군구는 번호를 지어내지 않고 폴백 문구를 준다", () => {
+    const unknown = regionContactOf("아무군");
+    expect(unknown.matched).toBe(false);
+    expect(unknown.phone).toBeNull();
+    expect(unknown.department).toBeNull();
+    expect(regionContactLine(unknown)).toBe("아무군청 대표전화 · 농지 담당 부서 문의");
+    expect(regionContactNote(unknown)).toContain("부서별 전화번호");
+
+    const empty = regionContactOf("");
+    expect(empty.matched).toBe(false);
+    expect(regionContactLine(empty)).toBe("관할 시군구청 대표전화 · 농지 담당 부서 문의");
+  });
+
+  it("'진천'처럼 접미사가 빠진 표기·공백·특례시 표기도 같은 곳으로 찾는다", () => {
+    expect(regionContactOf("진천").agency).toBe("진천군청");
+    expect(regionContactOf("  음성군  ").agency).toBe("음성군청");
+    expect(regionContactOf("화성특례시").agency).toBe("화성시청");
+    expect(regionContactOf("서울시").phone).toBe("02-120");
+  });
+
+  it("서울 자치구는 120다산콜센터로 안내한다", () => {
+    const gangnam = regionContactOf("강남구");
+    expect(gangnam.matched).toBe(true);
+    expect(gangnam.phone).toBe("02-120");
+    expect(regionContactLine(gangnam)).toBe("강남구청 (02-120)");
+    expect(regionContactNote(gangnam)).toContain("120");
+    for (const gu of ["종로구", "마포구", "송파구", "노원구"]) {
+      expect(regionContactOf(gu).phone).toBe("02-120");
+    }
+  });
+
+  it("충북·수도권 주요 시군구는 대표전화가 모두 채워져 있다", () => {
+    const names = [
+      "청주시",
+      "충주시",
+      "제천시",
+      "보은군",
+      "옥천군",
+      "영동군",
+      "증평군",
+      "괴산군",
+      "단양군",
+      "서울특별시",
+      "인천광역시",
+      "수원시",
+      "성남시",
+      "고양시",
+      "용인시",
+      "부천시",
+      "안산시",
+      "안양시",
+      "화성시",
+      "남양주시",
+      "평택시",
+      "파주시",
+      "김포시",
+    ];
+    for (const name of names) {
+      const contact = regionContactOf(name);
+      expect(contact.matched, name).toBe(true);
+      expect(contact.phone, name).toMatch(/^(0\d{1,2}-\d{2,4}(-\d{4})?|1[5-9]\d{2}-\d{4})$/);
+      expect(regionContactLine(contact)).toContain(contact.phone ?? "");
+    }
+  });
+
+  it("청사 이름은 시군구명에 청을 붙여 만든다", () => {
+    expect(agencyOfficeNameOf("진천군")).toBe("진천군청");
+    expect(agencyOfficeNameOf("서울특별시")).toBe("서울특별시청");
+    expect(agencyOfficeNameOf("진천군청")).toBe("진천군청");
+    expect(agencyOfficeNameOf("")).toBe("관할 시군구청");
+    expect(REGION_CONTACT_DISCLAIMER).toContain("통화 전");
+  });
+});
+
+describe("민원 초안의 수신처", () => {
+  it("초안·리포트에 담당 부서와 전화번호, 안내 문구가 들어간다", () => {
+    const draft = buildComplaintDraft(candidate());
+    expect(draft.agency).toBe("진천군청 농업정책과 (043-539-3500)");
+    expect(draft.contact.matched).toBe(true);
+    expect(draft.body).toContain("- 담당 부서: 진천군청 농업정책과 (043-539-3500) — 농지 담당");
+    expect(draft.body).toContain("- 연락 안내: ");
+    expect(draft.body).toContain("043-539-3114");
+
+    const report = buildFieldReport(candidate(), { generatedAt: "2026-12-05T02:10:00.000Z" });
+    expect(report.markdown).toContain("- 수신: 진천군청 농업정책과 (043-539-3500)");
+    expect(report.markdown).toContain(REGION_CONTACT_DISCLAIMER);
+  });
+
+  it("등록되지 않은 시군구는 초안에 폴백 수신처를 쓴다", () => {
+    const draft = buildComplaintDraft(candidate({ sigunguName: "아무군" }));
+    expect(draft.agency).toBe("아무군청 대표전화 · 농지 담당 부서 문의");
+    expect(draft.body).not.toContain("— 농지 담당");
+  });
+});

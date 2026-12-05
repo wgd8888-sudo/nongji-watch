@@ -1,17 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
   applyFieldNoteToMarkdown,
+  buildFieldNotesBackup,
+  countFieldNotes,
   emptyFieldNote,
+  FIELD_NOTE_BACKUP_APP,
+  FIELD_NOTE_BACKUP_KIND,
   FIELD_NOTE_MEMO_MAX,
   FIELD_NOTE_STORAGE_KEY,
+  fieldNotesBackupFileName,
   fieldNoteSummary,
   FIELD_NOTE_VERSION,
   getFieldNote,
   isDateString,
   isFieldNoteEmpty,
   kstDateString,
+  mergeFieldNotes,
   normalizeFieldNote,
   parseFieldNotes,
+  parseFieldNotesBackup,
   patchFieldNote,
   readFieldNotes,
   serializeFieldNotes,
@@ -269,5 +276,128 @@ describe("현장 방문 기록 — 리포트 반영", () => {
     expect(markdown).toContain("# 제목");
     expect(markdown).toContain("**현장 방문 기록**");
     expect(markdown).toContain("- 현장 확인 동시 주차: 2대");
+  });
+});
+
+describe("현장 방문 기록 — 백업 내보내기/가져오기", () => {
+  const note = (overrides: Partial<import("../field-notes").FieldNote> = {}) =>
+    normalizeFieldNote({
+      checkedKeys: ["parking"],
+      visitDate: "2026-12-04",
+      parkingCount: "5",
+      memo: "점심시간 방문",
+      updatedAt: "2026-12-04T02:00:00.000Z",
+      ...overrides,
+    });
+
+  it("백업 JSON은 머리말과 기록을 담고, 다시 읽으면 같은 기록이 된다", () => {
+    const notes = { "cand-a": note(), "cand-b": note({ checkedKeys: [], memo: "야적물" }) };
+    const raw = buildFieldNotesBackup(notes, "2026-12-05T02:00:00.000Z");
+    const parsed = JSON.parse(raw);
+    expect(parsed.app).toBe(FIELD_NOTE_BACKUP_APP);
+    expect(parsed.kind).toBe(FIELD_NOTE_BACKUP_KIND);
+    expect(parsed.version).toBe(FIELD_NOTE_VERSION);
+    expect(parsed.exportedAt).toBe("2026-12-05T02:00:00.000Z");
+    expect(parsed.noteCount).toBe(2);
+    expect(countFieldNotes(notes)).toBe(2);
+
+    const result = parseFieldNotesBackup(raw);
+    expect(result.error).toBeNull();
+    expect(result.parsed).toBe(2);
+    expect(result.skipped).toBe(0);
+    expect(result.notes).toEqual(notes);
+  });
+
+  it("저장소 원본 형식({version, notes})도 읽는다", () => {
+    const raw = serializeFieldNotes({ "cand-a": note() });
+    const result = parseFieldNotesBackup(raw);
+    expect(result.error).toBeNull();
+    expect(result.notes["cand-a"].parkingCount).toBe("5");
+  });
+
+  it("빈 파일·깨진 JSON·다른 백업·모르는 버전은 오류 문구와 함께 빈 결과", () => {
+    expect(parseFieldNotesBackup("").error).toContain("비어");
+    expect(parseFieldNotesBackup("{not json").error).toContain("JSON");
+    expect(parseFieldNotesBackup("[]").error).toContain("형식");
+    expect(parseFieldNotesBackup(JSON.stringify({ kind: "other", notes: {} })).error).toContain(
+      "백업 파일이 아닙니다",
+    );
+    expect(parseFieldNotesBackup(JSON.stringify({ version: 99, notes: {} })).error).toContain("버전");
+    expect(parseFieldNotesBackup(JSON.stringify({ version: 1 })).error).toContain("notes");
+    for (const raw of ["", "{not json", "[]"]) {
+      expect(parseFieldNotesBackup(raw).notes).toEqual({});
+    }
+  });
+
+  it("잘못된 항목은 버리고 몇 건을 건너뛰었는지 센다", () => {
+    const raw = JSON.stringify({
+      app: "nongji-watch",
+      kind: "field-notes-backup",
+      version: 1,
+      notes: {
+        "cand-a": { memo: "정상" },
+        "": { memo: "아이디 없음" },
+        "cand-b": { visitDate: "2026-02-30", memo: "", checkedKeys: [] },
+        "cand-c": "문자열",
+        "cand-d": { memo: "x".repeat(FIELD_NOTE_MEMO_MAX + 20) },
+      },
+    });
+    const result = parseFieldNotesBackup(raw);
+    expect(result.error).toBeNull();
+    expect(Object.keys(result.notes).sort()).toEqual(["cand-a", "cand-d"]);
+    expect(result.skipped).toBe(3);
+    expect(result.notes["cand-d"].memo?.length).toBe(FIELD_NOTE_MEMO_MAX);
+  });
+
+  it("가져오기는 최신 updatedAt을 남기고, 시각이 같으면 항목을 합친다", () => {
+    const base = {
+      "cand-same": note(), // 02:00
+      "cand-old": note({ memo: "브라우저 최신", updatedAt: "2026-12-04T05:00:00.000Z" }),
+    };
+    const incoming = {
+      "cand-same": note({
+        checkedKeys: ["paving"],
+        visitDate: "2026-12-05",
+        parkingCount: null,
+        memo: null,
+        updatedAt: "2026-12-04T02:00:00.000Z",
+      }),
+      "cand-old": note({ memo: "오래된 백업", updatedAt: "2026-12-03T05:00:00.000Z" }),
+      "cand-new": note({ memo: "가져온 새 기록", updatedAt: "2026-12-04T09:00:00.000Z" }),
+      "cand-wins": note({ memo: "백업이 더 최신", updatedAt: "2026-12-05T01:00:00.000Z" }),
+    };
+    const { notes, stats } = mergeFieldNotes(
+      { ...base, "cand-wins": note({ memo: "브라우저 옛 기록", updatedAt: "2026-12-04T00:00:00.000Z" }) },
+      incoming,
+      "2026-12-05T03:00:00.000Z",
+    );
+
+    expect(stats).toEqual({ added: 1, updated: 1, kept: 1, merged: 1 });
+    expect(notes["cand-new"].memo).toBe("가져온 새 기록");
+    expect(notes["cand-wins"].memo).toBe("백업이 더 최신");
+    expect(notes["cand-old"].memo).toBe("브라우저 최신");
+    // 같은 시각 → 체크는 합집합, 기존 방문일·주차·메모는 유지
+    expect(notes["cand-same"].checkedKeys).toEqual(["parking", "paving"]);
+    expect(notes["cand-same"].visitDate).toBe("2026-12-04");
+    expect(notes["cand-same"].parkingCount).toBe("5");
+    expect(notes["cand-same"].memo).toBe("점심시간 방문");
+    expect(notes["cand-same"].updatedAt).toBe("2026-12-05T03:00:00.000Z");
+  });
+
+  it("빈 가져오기·빈 기록은 병합 결과를 바꾸지 않는다", () => {
+    const base = { "cand-a": note() };
+    expect(mergeFieldNotes(base, {}).notes).toEqual(base);
+    expect(mergeFieldNotes({}, {}).stats).toEqual({ added: 0, updated: 0, kept: 0, merged: 0 });
+    expect(mergeFieldNotes(base, { "cand-b": emptyFieldNote() }).notes).toEqual(base);
+    expect(mergeFieldNotes({}, { "cand-a": note() }).notes["cand-a"].parkingCount).toBe("5");
+  });
+
+  it("백업 파일명은 KST 날짜를 쓴다", () => {
+    expect(fieldNotesBackupFileName("2026-12-04T14:30:00.000Z")).toBe(
+      "농지워치_현장기록_백업_20261204.json",
+    );
+    expect(fieldNotesBackupFileName("2026-12-04T15:30:00.000Z")).toBe(
+      "농지워치_현장기록_백업_20261205.json",
+    );
   });
 });

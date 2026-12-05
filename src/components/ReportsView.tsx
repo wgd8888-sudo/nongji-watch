@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Candidate, DataMode } from "@/lib/types";
 import { CandidateDrawer } from "./CandidateDrawer";
+import { FieldNotesBackup } from "./FieldNotesBackup";
 import { EmptyState, GradeBadge, Spinner, StatusBadge, VehicleBadge } from "./ui";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
@@ -265,6 +266,7 @@ export function ReportsView() {
           >
             인쇄
           </button>
+          <FieldNotesBackup compact />
         </div>
       </div>
 

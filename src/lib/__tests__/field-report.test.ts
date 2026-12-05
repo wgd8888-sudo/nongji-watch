@@ -192,7 +192,7 @@ describe("방문 시간 안내", () => {
 describe("지자체 민원 초안", () => {
   it("수신처·제목·본문에 지번·상호·인접 필지가 들어간다", () => {
     const draft = buildComplaintDraft(candidate());
-    expect(draft.agency).toBe("진천군청 농지 담당 부서");
+    expect(draft.agency).toBe("진천군청 농업정책과 (043-539-3500)");
     expect(draft.title).toContain("용몽리 379");
     expect(draft.title).toContain("천씨씨커피 진천덕산점");
     expect(draft.title).toContain("확인 요청");
@@ -263,7 +263,7 @@ describe("지자체 민원 초안", () => {
     expect(draft.body).toContain("4. 참고 자료");
 
     const report = buildFieldReport(candidate(), { generatedAt: "2026-12-04T02:05:00.000Z" });
-    expect(report.markdown).toContain(`- 수신: 진천군청 농지 담당 부서 (또는 [국민신문고](${EPEOPLE_URL}) > 민원 신청)`);
+    expect(report.markdown).toContain(`- 수신: 진천군청 농업정책과 (043-539-3500) · 또는 [국민신문고](${EPEOPLE_URL}) > 민원 신청`);
     expect(report.markdown).toContain("국민신문고(https://www.epeople.go.kr)에서 할 수 있습니다");
   });
 

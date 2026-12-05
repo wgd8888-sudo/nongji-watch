@@ -9,7 +9,10 @@ import { resolveDisplayName } from "@/lib/display-name";
 import { floorTextOf, formatDateTime, formatNumber } from "@/lib/format";
 import { candidateMapLinks, parcelMapLinks } from "@/lib/map-links";
 import { EPEOPLE_URL, buildFieldReport } from "@/lib/field-report";
+import { regionContactNote } from "@/lib/region-contacts";
+import { FieldPrintSheet } from "./FieldPrintSheet";
 import {
+  FIELD_NOTES_EVENT,
   applyFieldNoteToMarkdown,
   emptyFieldNote,
   fieldNoteSummary,
@@ -40,6 +43,13 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
     setNotesReady(true);
   }, []);
 
+  // 다른 화면(목록 상단의 ‘기록 가져오기’)이 저장소를 바꾸면 이 패널도 다시 읽는다.
+  useEffect(() => {
+    const handler = () => setNotes(readFieldNotes());
+    window.addEventListener(FIELD_NOTES_EVENT, handler);
+    return () => window.removeEventListener(FIELD_NOTES_EVENT, handler);
+  }, []);
+
   // 바뀐 기록을 즉시 저장한다 (서버 왕복·과금 없음)
   useEffect(() => {
     if (!notesReady) return;
@@ -58,9 +68,12 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
     };
     document.addEventListener("keydown", handler);
     document.body.style.overflow = "hidden";
+    // 인쇄(Ctrl+P)를 누르면 모달 대신 이 후보의 현장 확인 문서가 출력되게 한다.
+    document.body.classList.add("nongji-print-field");
     return () => {
       document.removeEventListener("keydown", handler);
       document.body.style.overflow = "";
+      document.body.classList.remove("nongji-print-field");
     };
   }, [candidate, onClose]);
 
@@ -562,6 +575,14 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
+                onClick={() => window.print()}
+                className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-[12px] font-semibold text-sky-300 hover:bg-sky-500/20"
+                title="인쇄 대화상자에서 ‘PDF로 저장’을 고르면 PDF 파일이 됩니다"
+              >
+                🖨 인쇄 / PDF 저장
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowDraft((prev) => !prev)}
                 className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink"
               >
@@ -583,6 +604,12 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
               </button>
             </div>
 
+            <p className="mt-2 text-[10.5px] leading-relaxed text-ink-faint">
+              인쇄·PDF에는 이 후보의 대상 요약·현장 방문 기록·체크리스트·민원 초안이 한 문서로 들어갑니다.
+              목록 상단의 <b className="text-ink-dim">⤓ 기록 백업</b>으로 JSON을 저장해 두면 브라우저를 지워도
+              현장 기록을 되살릴 수 있습니다.
+            </p>
+
             {showDraft ? (
               <div className="mt-3 overflow-hidden rounded-xl border border-line-soft bg-canvas/40">
                 <div className="border-b border-line-soft px-3 py-2 text-[11px] text-ink-faint">
@@ -595,6 +622,11 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                   >
                     국민신문고
                   </a>
+                  {regionContactNote(fieldReport.draft.contact) ? (
+                    <div className="mt-1 text-[10.5px] leading-relaxed text-ink-faint">
+                      {regionContactNote(fieldReport.draft.contact)}
+                    </div>
+                  ) : null}
                 </div>
                 <pre className="max-h-72 overflow-auto whitespace-pre-wrap px-3 py-2.5 text-[11px] leading-relaxed text-ink-dim">
                   {fieldReport.draft.body}
@@ -670,6 +702,7 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
           </div>
         </div>
       </aside>
+      <FieldPrintSheet candidate={candidate} report={fieldReport} note={note} />
     </div>
   );
 }

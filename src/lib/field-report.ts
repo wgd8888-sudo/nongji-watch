@@ -4,6 +4,13 @@ import { resolveDisplayName } from "./display-name";
 import { candidateMapLinks, parcelMapLinks, type MapLinks } from "./map-links";
 import { floorTextOf, formatDateTime, formatNumber } from "./format";
 import {
+  REGION_CONTACT_DISCLAIMER,
+  regionContactLine,
+  regionContactNote,
+  regionContactOf,
+  type RegionContact,
+} from "./region-contacts";
+import {
   PRIORITY_GROUP_LABEL,
   VEHICLE_TIER_TEXT,
   priorityGroupOf,
@@ -282,8 +289,10 @@ export interface ComplaintParcelLine {
 export interface ComplaintDraft {
   /** 민원 제목 (지번 + 상호, 중립적 표현) */
   title: string;
-  /** 수신처 */
+  /** 수신처 (담당 부서·전화 포함 한 줄) */
   agency: string;
+  /** 수신처 상세 (부서명·대표전화·안내) */
+  contact: RegionContact;
   /** 요지 3~4줄 */
   bullets: string[];
   /** 국민신문고·지자체 민원에 그대로 붙여 넣는 본문 (일반 텍스트) */
@@ -318,6 +327,9 @@ function parcelDongNameOf(
 /** 후보 1건의 지자체 확인 요청(민원) 초안 — 법적 단정 없이 확인 요청 톤 */
 export function buildComplaintDraft(candidate: Candidate, options: FieldReportOptions = {}): ComplaintDraft {
   const display = resolveDisplayName(candidate);
+  const contact = regionContactOf(candidate.sigunguName);
+  const agency = regionContactLine(contact);
+  const contactNote = regionContactNote(contact);
   const links = candidateMapLinks(candidate, { name: display.name });
   const vehicle = vehicleProfileOf(candidate);
   const address =
@@ -408,6 +420,8 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
   lines.push("");
 
   lines.push("4. 참고 자료");
+  lines.push(`- 담당 부서: ${agency}${contact.department ? " — 농지 담당" : ""}`);
+  if (contactNote) lines.push(`- 연락 안내: ${contactNote}`);
   lines.push(`- 국민신문고(민원 신청): ${EPEOPLE_URL} — 위 본문을 그대로 붙여 넣어 접수할 수 있습니다.`);
   lines.push(`- 카카오맵: ${links.mapUrl ?? "-"}`);
   if (links.roadviewUrl) {
@@ -434,7 +448,8 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
 
   return {
     title,
-    agency: agencyNameOf(candidate.sigunguName),
+    agency,
+    contact,
     bullets,
     body: lines.join("\n"),
     parcels: parcelLines,
@@ -624,7 +639,9 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
 
   lines.push("## 3. 지자체 확인 요청(민원) 초안");
   lines.push("");
-  lines.push(`- 수신: ${draft.agency} (또는 [국민신문고](${EPEOPLE_URL}) > 민원 신청)`);
+  lines.push(`- 수신: ${draft.agency} · 또는 [국민신문고](${EPEOPLE_URL}) > 민원 신청`);
+  const contactNote = regionContactNote(draft.contact);
+  if (contactNote) lines.push(`- 연락 안내: ${contactNote}`);
   lines.push(`- 제목: ${draft.title}`);
   lines.push("");
   lines.push("**요지**");
@@ -645,6 +662,7 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
   lines.push("- 사진·영상은 촬영 일시와 위치가 남도록 원본 그대로 첨부하는 편이 좋습니다.");
   lines.push("- 제출은 관할 시군구청 민원실 또는 국민신문고(https://www.epeople.go.kr)에서 할 수 있습니다.");
   lines.push("- 포상금 요건·절차는 관할 지자체(또는 국민신문고) 안내를 확인하세요.");
+  lines.push(`- ${REGION_CONTACT_DISCLAIMER}`);
   lines.push("- 인접 농지 정보는 공개 지적/항공영상 판독값이므로, 지목·면적은 제출 전 지적도로 다시 확인하세요.");
   lines.push("");
 
