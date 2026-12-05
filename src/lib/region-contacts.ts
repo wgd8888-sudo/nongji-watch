@@ -123,9 +123,9 @@ const ENTRIES: Record<string, RegionContactEntry> = {
   단양군: {
     agency: "단양군청",
     department: null,
-    phone: "043-420-2114",
+    phone: "043-420-3114",
     departmentPhone: null,
-    note: "대표전화 043-420-2114",
+    note: "단양군청 누리집 표기 대표전화 · 교환 043-420-2114",
     homepage: "https://www.danyang.go.kr",
   },
 
