@@ -63,19 +63,37 @@ function timeOf(value: string | null | undefined): number | null {
 export interface CacheWindowInput {
   view: Pick<RegionSyncView, "reason" | "lastSyncedAt" | "nextAllowedAt" | "message"> & {
     lastError?: string | null;
+    startedAt?: string | null;
   };
   nowMs: number;
   ttlMs: number;
+  /** 동시 실행 락 유지 시간(기본 3분) — 이보다 오래된 ‘수집 중’ 은 중단된 실행으로 본다 */
+  lockMs?: number;
 }
 
 /** 시군구 캐시 상태 → 화면 문구·진행률 */
-export function cacheWindowOf({ view, nowMs, ttlMs }: CacheWindowInput): CacheWindow {
+export function cacheWindowOf({ view, nowMs, ttlMs, lockMs = 3 * 60 * 1000 }: CacheWindowInput): CacheWindow {
   const safeTtl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : 24 * 60 * 60 * 1000;
   const next = timeOf(view.nextAllowedAt);
   const last = timeOf(view.lastSyncedAt);
   const errorText = (view.lastError ?? "").trim();
 
   if (view.reason === "running") {
+    const started = timeOf(view.startedAt);
+    // 락 시간을 넘긴 ‘수집 중’ 기록은 이전 실행이 중단된 것이다 — 다시 수집할 수 있게 보여 준다.
+    if (started !== null && nowMs - started > lockMs) {
+      return {
+        state: "expired",
+        label: "이전 실행 중단 · 수집 가능",
+        remainingMs: 0,
+        remainingText: "0분",
+        progress: 1,
+        runnable: true,
+        note: `이전 실행이 끝나지 않은 것으로 보입니다(시작 ${formatDuration(
+          nowMs - started,
+        )} 전) — 다시 실행하면 이 시군구를 수집합니다.`,
+      };
+    }
     return {
       state: "running",
       label: CACHE_STATE_LABEL.running,
@@ -173,9 +191,15 @@ export interface CollectionOverview {
 
 /** 여러 시군구의 캐시 상태를 한 줄로 요약한다 (대시보드 상단 안내용) */
 export function collectionOverview(
-  views: Array<Pick<RegionSyncView, "reason" | "lastSyncedAt" | "nextAllowedAt" | "message"> & { lastError?: string | null }>,
+  views: Array<
+    Pick<RegionSyncView, "reason" | "lastSyncedAt" | "nextAllowedAt" | "message"> & {
+      lastError?: string | null;
+      startedAt?: string | null;
+    }
+  >,
   nowMs: number,
   ttlMs: number,
+  lockMs?: number,
 ): CollectionOverview {
   let runnable = 0;
   let cached = 0;
@@ -184,7 +208,7 @@ export function collectionOverview(
   let earliest: number | null = null;
 
   for (const view of views) {
-    const window = cacheWindowOf({ view, nowMs, ttlMs });
+    const window = cacheWindowOf({ view, nowMs, ttlMs, lockMs });
     if (window.runnable) runnable += 1;
     else if (window.state === "fresh" || window.state === "expiring") cached += 1;
     else blocked += 1;

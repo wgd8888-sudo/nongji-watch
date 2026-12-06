@@ -102,10 +102,27 @@ describe("수집 캐시 상태 문구", () => {
   });
 
   it("다른 실행이 수집 중이면 기다리라고 안내한다", () => {
-    const window = cacheWindowOf({ view: view({ reason: "running" }), nowMs: at("2026-12-06T05:00:00.000Z"), ttlMs: TTL });
+    const window = cacheWindowOf({
+      view: view({ reason: "running", startedAt: "2026-12-06T04:59:00.000Z" }),
+      nowMs: at("2026-12-06T05:00:00.000Z"),
+      ttlMs: TTL,
+    });
     expect(window.state).toBe("running");
     expect(window.runnable).toBe(false);
     expect(window.note).toContain("수집하고 있습니다");
+  });
+
+  it("락 시간을 넘긴 ‘수집 중’ 기록은 중단된 실행으로 보고 다시 수집할 수 있게 한다", () => {
+    const window = cacheWindowOf({
+      view: view({ reason: "running", startedAt: "2026-12-01T07:09:00.000Z" }),
+      nowMs: at("2026-12-06T05:00:00.000Z"),
+      ttlMs: TTL,
+      lockMs: 3 * 60 * 1000,
+    });
+    expect(window.state).toBe("expired");
+    expect(window.runnable).toBe(true);
+    expect(window.label).toContain("이전 실행 중단");
+    expect(window.note).toContain("끝나지 않은");
   });
 
   it("여러 시군구를 한 줄로 요약한다", () => {

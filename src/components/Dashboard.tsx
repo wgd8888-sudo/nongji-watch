@@ -74,14 +74,16 @@ export function Dashboard() {
   /** 시군구 수집 캐시 상태 (지역 칩 옆에 마지막 수집·캐시 만료 시각을 보여 준다) */
   const [syncRegions, setSyncRegions] = useState<RegionSyncView[]>([]);
   const [cacheTtlHours, setCacheTtlHours] = useState(24);
+  const [cacheLockMinutes, setCacheLockMinutes] = useState(3);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadSyncStatus = useCallback(async () => {
     try {
       const response = await fetch("/api/pipeline", { cache: "no-store" });
-      const data = (await response.json()) as { regions?: RegionSyncView[]; ttlHours?: number };
+      const data = (await response.json()) as { regions?: RegionSyncView[]; ttlHours?: number; lockMinutes?: number };
       setSyncRegions(Array.isArray(data.regions) ? data.regions : []);
       if (typeof data.ttlHours === "number" && data.ttlHours > 0) setCacheTtlHours(data.ttlHours);
+      if (typeof data.lockMinutes === "number" && data.lockMinutes > 0) setCacheLockMinutes(data.lockMinutes);
     } catch {
       // 캐시 상태는 보조 정보이므로 실패해도 목록을 막지 않는다.
     }
@@ -393,7 +395,12 @@ export function Dashboard() {
             <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5">
               <span className="text-[10.5px] font-medium text-ink-faint">지역 수집 상태</span>
               {(() => {
-                const overview = collectionOverview(syncRegions, nowMs, cacheTtlHours * 60 * 60 * 1000);
+                const overview = collectionOverview(
+                  syncRegions,
+                  nowMs,
+                  cacheTtlHours * 60 * 60 * 1000,
+                  cacheLockMinutes * 60 * 1000,
+                );
                 return (
                   <span className="text-[10px] text-ink-faint">
                     수집 가능 {overview.runnable} · 캐시 {overview.cached}
@@ -406,6 +413,7 @@ export function Dashboard() {
                   view: region,
                   nowMs,
                   ttlMs: cacheTtlHours * 60 * 60 * 1000,
+                  lockMs: cacheLockMinutes * 60 * 1000,
                 });
                 const tone =
                   window.state === "expired" || window.state === "never"

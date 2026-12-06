@@ -453,6 +453,7 @@ export function PipelineRunner() {
                     syncStatus.regions,
                     nowMs,
                     (syncStatus.ttlHours ?? 24) * 60 * 60 * 1000,
+                    (syncStatus.lockMinutes ?? 3) * 60 * 1000,
                   );
                   return (
                     <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] text-ink-faint">
@@ -482,6 +483,7 @@ export function PipelineRunner() {
                       view: region,
                       nowMs,
                       ttlMs: (syncStatus.ttlHours ?? 24) * 60 * 60 * 1000,
+                      lockMs: (syncStatus.lockMinutes ?? 3) * 60 * 1000,
                     });
                     const style = syncReasonStyle[region.reason] ?? syncReasonStyle.cached;
                     return (

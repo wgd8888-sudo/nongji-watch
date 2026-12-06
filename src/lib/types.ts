@@ -250,6 +250,8 @@ export interface RegionSyncView {
   message: string;
   /** 마지막 수집 실패 원인 (있으면 화면에서 복구 안내에 쓴다) */
   lastError?: string | null;
+  /** 이번(또는 마지막) 실행의 시작 시각 — 수집 중 표시가 오래됐는지 판단에 쓴다 */
+  startedAt?: string | null;
 }
 
 export interface RunSummary {
