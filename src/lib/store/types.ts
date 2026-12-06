@@ -65,6 +65,7 @@ export function mergeCandidate(
       poi: incoming.poi ?? existing.poi,
       platAreaM2: incoming.platAreaM2,
       totalFloorAreaM2: incoming.totalFloorAreaM2,
+      buildingAreaM2: incoming.buildingAreaM2 || existing.buildingAreaM2,
       farmlands,
       landStatus,
     }),

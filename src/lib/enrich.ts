@@ -149,6 +149,7 @@ export async function enrichFarmlands(
         poi: candidate.poi,
         platAreaM2: candidate.platAreaM2,
         totalFloorAreaM2: candidate.totalFloorAreaM2,
+        buildingAreaM2: candidate.buildingAreaM2,
         farmlands: adjacent,
         landStatus: result.status,
       });

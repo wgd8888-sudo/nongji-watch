@@ -9,6 +9,7 @@ import { resolveDisplayName } from "@/lib/display-name";
 import { floorTextOf, formatDateTime, formatNumber } from "@/lib/format";
 import { candidateMapLinks, parcelMapLinks } from "@/lib/map-links";
 import { EPEOPLE_URL, buildFieldReport } from "@/lib/field-report";
+import { siteAnalysisOf } from "@/lib/site-analysis";
 import { regionContactNote } from "@/lib/region-contacts";
 import { FieldPrintSheet } from "./FieldPrintSheet";
 import {
@@ -85,6 +86,7 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
   const group = priorityGroupOf(candidate);
   const links = candidateMapLinks(candidate, { name: display.name });
   const fieldReport = buildFieldReport(candidate);
+  const site = siteAnalysisOf(candidate);
   const note = getFieldNote(notes, candidate.id);
   const checkTotal = fieldReport.checklist.length;
   const noteSummary = fieldNoteSummary(note, checkTotal);
@@ -215,9 +217,20 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
               <div>
                 <dt className="text-ink-faint">건폐율</dt>
                 <dd className="mono mt-0.5 text-ink">
-                  {candidate.platAreaM2 > 0
-                    ? `${((candidate.buildingAreaM2 / candidate.platAreaM2) * 100).toFixed(1)}%`
-                    : "-"}
+                  {site.valid ? `${site.coveragePercent}%` : "-"}
+                  {site.levelLabel ? <span className="ml-1 font-sans text-[11px] text-ink-faint">{site.levelLabel}</span> : null}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-ink-faint">대지 여유 · 주차</dt>
+                <dd className="mono mt-0.5 text-ink">
+                  {site.valid ? (
+                    <>
+                      {formatNumber(site.openAreaM2, 1)}㎡ · 약 {site.cars}대
+                    </>
+                  ) : (
+                    "-"
+                  )}
                 </dd>
               </div>
               <div>
@@ -271,6 +284,13 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                 {GRADE_LABEL[candidate.score.grade]} · {candidate.score.score}/100
               </span>
             </div>
+            {site.valid ? (
+              <p className="mt-2 rounded-lg border border-line-soft bg-canvas/40 px-3 py-2 text-[11px] leading-relaxed text-ink-faint">
+                대지 여유: {site.basis}
+                <br />
+                {site.parkingNote}
+              </p>
+            ) : null}
             <div className="mt-3 space-y-3">
               {candidate.score.factors.map((factor) => (
                 <div key={factor.key} className="panel-soft px-3.5 py-3">
@@ -288,6 +308,11 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                 </div>
               ))}
             </div>
+            <p className="mt-2 text-[10.5px] leading-relaxed text-ink-faint">
+              {(candidate.score.version ?? 1) >= 2
+                ? "산식 v2 · 지도 매칭 20 · 연면적 밀도 20 · 인접 필지 25 · 전 포함 20 · 대지 여유(건폐율) 15 = 100점"
+                : "이 후보는 산식 v1로 저장된 점수입니다 — 재수집·재계산하면 대지 여유(건폐율)가 반영된 v2로 갱신됩니다."}
+            </p>
           </section>
 
           <section>

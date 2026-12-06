@@ -157,6 +157,7 @@ describe("로컬 JSON 저장소 (UPSERT)", () => {
       poi: candidate(pnu).poi,
       platAreaM2: 150,
       totalFloorAreaM2: 220,
+      buildingAreaM2: candidate(pnu).buildingAreaM2,
       farmlands,
       landStatus: "verified",
     });

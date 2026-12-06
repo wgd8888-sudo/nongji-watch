@@ -201,7 +201,9 @@ export function decideRegion(
 }
 
 export function toRegionSyncView(
-  result: Pick<RegionAcquireResult, "sigunguCd" | "regionName" | "decision" | "lastSyncedAt" | "nextAllowedAt" | "candidateCount" | "message">,
+  result: Pick<RegionAcquireResult, "sigunguCd" | "regionName" | "decision" | "lastSyncedAt" | "nextAllowedAt" | "candidateCount" | "message"> & {
+    lastError?: string | null;
+  },
 ): RegionSyncView {
   const reason: RegionSyncView["reason"] =
     result.decision === "acquired"
@@ -221,6 +223,7 @@ export function toRegionSyncView(
     candidateCount: result.candidateCount,
     reason,
     message: result.message,
+    ...(result.lastError ? { lastError: result.lastError } : {}),
   };
 }
 

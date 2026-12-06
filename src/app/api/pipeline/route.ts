@@ -98,6 +98,7 @@ export async function GET() {
             : record.status === "running"
               ? "수집 진행 중"
               : `수집 실패 — ${record.lastError ?? "원인 미상"}`,
+        lastError: record.lastError,
       }),
     );
   } catch (caught) {

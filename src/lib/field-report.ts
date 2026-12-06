@@ -3,6 +3,7 @@ import { DATA_STATUS_LABEL, GRADE_LABEL, M2_PER_PYEONG } from "./constants";
 import { resolveDisplayName } from "./display-name";
 import { candidateMapLinks, parcelMapLinks, type MapLinks } from "./map-links";
 import { floorTextOf, formatDateTime, formatNumber } from "./format";
+import { PARKING_AREA_PER_CAR_M2, siteAnalysisOf } from "./site-analysis";
 import {
   REGION_CONTACT_DISCLAIMER,
   regionContactLine,
@@ -28,7 +29,7 @@ import {
  */
 
 /** 주차 1대당 필요한 면적(주차면 + 통로) — 대지 여유면적으로 수용 대수를 가늠하는 기준 */
-export const PARKING_AREA_PER_CAR_M2 = 30;
+export { PARKING_AREA_PER_CAR_M2 } from "./site-analysis";
 
 /** 현장 체크리스트 항목 수 (17항목 고정 — 요약 문구·저장 기록의 분모) */
 export const FIELD_CHECK_ITEMS_COUNT = 17;
@@ -73,20 +74,15 @@ export interface ParkingEstimate {
 export function parkingEstimateOf(
   candidate: Pick<Candidate, "platAreaM2" | "buildingAreaM2">,
 ): ParkingEstimate | null {
-  const plat = Number(candidate?.platAreaM2);
-  if (!Number.isFinite(plat) || plat <= 0) return null;
-  const rawBuilding = Number(candidate?.buildingAreaM2);
-  const footprint =
-    Number.isFinite(rawBuilding) && rawBuilding > 0 ? Math.min(rawBuilding, plat) : 0;
-  const open = Math.max(0, plat - footprint);
-  const cars = Math.floor(open / PARKING_AREA_PER_CAR_M2);
+  const site = siteAnalysisOf(candidate);
+  if (!site.valid) return null;
   return {
-    openAreaM2: Math.round(open * 10) / 10,
-    cars,
-    basis: `대지 ${formatNumber(plat, 1)}㎡ − 건축면적 ${formatNumber(footprint, 1)}㎡ = 여유 ${formatNumber(
-      open,
+    openAreaM2: site.openAreaM2,
+    cars: site.cars,
+    basis: `대지 ${formatNumber(site.platAreaM2, 1)}㎡ − 건축면적 ${formatNumber(
+      site.footprintM2,
       1,
-    )}㎡ → 약 ${cars}대 (${PARKING_AREA_PER_CAR_M2}㎡/대 기준)`,
+    )}㎡ = 여유 ${formatNumber(site.openAreaM2, 1)}㎡ → 약 ${site.cars}대 (${PARKING_AREA_PER_CAR_M2}㎡/대 기준)`,
   };
 }
 
@@ -528,6 +524,7 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
   const vehicle = vehicleProfileOf(candidate);
   const group = priorityGroupOf(candidate);
   const parking = parkingEstimateOf(candidate);
+  const site = siteAnalysisOf(candidate);
   const checklist = fieldChecklist(candidate);
   const checklistGroups = groupFieldChecklist(checklist);
   const draft = buildComplaintDraft(candidate, options);
@@ -549,7 +546,14 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
       vehicle.evidence ? ` (근거: ${vehicle.evidence})` : ""
     }`,
   );
-  if (parking) notes.push(`대지 안 주차 여유: ${parking.basis}`);
+  if (parking) {
+    notes.push(`대지 안 주차 여유: ${parking.basis}`);
+  }
+  if (site.valid) {
+    notes.push(
+      `건폐율 ${site.coveragePercent}% · ${site.levelLabel} — ${site.parkingNote}`,
+    );
+  }
   if (links.roadviewSource === "nearestFarmland") {
     notes.push("로드뷰는 후보 필지 경계에 맞닿은 가장 가까운 인접 필지 좌표에서 열립니다(건물 좌표 미저장).");
   }
@@ -595,6 +599,11 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
     `| 건축면적 | ${candidate.buildingAreaM2}㎡${floorTextOf(candidate.floorCount) ? ` · ${floorTextOf(candidate.floorCount)}` : ""} |`,
   );
   lines.push(`| 연면적 | ${candidate.totalFloorAreaM2}㎡ |`);
+  if (site.valid) {
+    lines.push(
+      `| 건폐율 | ${site.coveragePercent}% · 여유 ${formatNumber(site.openAreaM2, 1)}㎡ (약 ${site.cars}대) — ${site.levelLabel} |`,
+    );
+  }
   lines.push(`| PNU | ${cell(candidate.pnu ?? "확인 필요")} |`);
   lines.push(`| 인접 농지 | ${cell(farmlandSummaryOf(candidate))} |`);
   lines.push(`| 지도 | ${links.mapUrl ? `[카카오맵](${links.mapUrl})` : "-"}${links.roadviewUrl ? ` · [로드뷰](${links.roadviewUrl})` : ""} |`);

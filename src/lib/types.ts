@@ -138,7 +138,8 @@ export interface PoiSummary {
 
 /** 스코어 산출 근거 한 줄 */
 export interface ScoreFactor {
-  key: "poi" | "density" | "farmlandCount" | "riceField";
+  /** site = 대지 여유(건폐율·주차 수용) — 산식 v2에서 추가. 옛 문서에는 이 항목이 없다. */
+  key: "poi" | "density" | "site" | "farmlandCount" | "riceField";
   label: string;
   points: number;
   maxPoints: number;
@@ -149,6 +150,8 @@ export interface ScoreResult {
   score: number;
   grade: "high" | "medium" | "low";
   factors: ScoreFactor[];
+  /** 점수 산식 버전 (2 이상이면 대지 여유 항목 포함). 옛 저장 문서에는 없다(v1). */
+  version?: number;
 }
 
 /** 우선순위 후보 (저장 단위) */
@@ -245,6 +248,8 @@ export interface RegionSyncView {
   /** 이번 실행에서 API 호출을 건너뛴 이유 (cached · running · cooldown · error) */
   reason: "cached" | "running" | "cooldown" | "error" | "executed";
   message: string;
+  /** 마지막 수집 실패 원인 (있으면 화면에서 복구 안내에 쓴다) */
+  lastError?: string | null;
 }
 
 export interface RunSummary {

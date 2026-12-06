@@ -3,6 +3,7 @@ import { GRADE_LABEL, DATA_STATUS_LABEL, LAND_SOURCE_LABEL } from "../constants"
 import { resolveDisplayName } from "../display-name";
 import { candidateMapLinks, parcelMapLinks } from "../map-links";
 import { VEHICLE_TIER_TEXT, priorityGroupOf, priorityReasonOf, vehicleProfileOf } from "../priority";
+import { siteAnalysisOf } from "../site-analysis";
 
 export const CSV_COLUMNS = [
   "순번",
@@ -26,6 +27,9 @@ export const CSV_COLUMNS = [
   "대지면적(평)",
   "연면적(㎡)",
   "연면적/대지",
+  "건폐율(%)",
+  "대지여유(㎡)",
+  "주차수용(대)",
   "인접농지수",
   "농지출처",
   "전",
@@ -77,6 +81,7 @@ export function candidateToRow(candidate: Candidate, index: number): string[] {
   const vehicle = vehicleProfileOf(candidate);
   const group = priorityGroupOf(candidate);
   const links = candidateMapLinks(candidate, { name: resolveDisplayName(candidate).name });
+  const site = siteAnalysisOf(candidate);
   return [
     String(index + 1),
     GRADE_LABEL[candidate.score.grade],
@@ -99,6 +104,9 @@ export function candidateToRow(candidate: Candidate, index: number): string[] {
     candidate.platAreaPyeong.toFixed(1),
     String(candidate.totalFloorAreaM2),
     candidate.platAreaM2 > 0 ? (candidate.totalFloorAreaM2 / candidate.platAreaM2).toFixed(2) : "",
+    site.valid ? String(site.coveragePercent) : "",
+    site.valid ? String(site.openAreaM2) : "",
+    site.valid ? String(site.cars) : "",
     String(candidate.farmlandStats.total),
     candidate.landSource ? LAND_SOURCE_LABEL[candidate.landSource] : "",
     String(candidate.farmlandStats.jeon),

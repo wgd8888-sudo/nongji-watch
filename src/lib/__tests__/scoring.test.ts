@@ -1,30 +1,40 @@
 import { describe, expect, it } from "vitest";
 import {
+  SCORE_WEIGHTS,
+  SCORING_VERSION,
   densityPoints,
   farmlandCountPoints,
   gradeOf,
   poiPoints,
   riceFieldPoints,
   scoreCandidate,
+  sitePoints,
 } from "../scoring";
+import { siteAnalysisOf } from "../site-analysis";
 
 const poi = (matchedCount: number) => ({ matchedCount, status: "verified" as const });
 
 describe("우선순위 스코어링", () => {
+  it("가중치 합계는 100점이고 산식 버전이 붙는다", () => {
+    const total = Object.values(SCORE_WEIGHTS).reduce((sum, value) => sum + value, 0);
+    expect(total).toBe(100);
+    expect(SCORING_VERSION).toBe(2);
+  });
+
   it("지도 매칭 수에 따라 가점이 커진다", () => {
     expect(poiPoints(0)).toBe(0);
-    expect(poiPoints(1)).toBe(12);
-    expect(poiPoints(2)).toBe(22);
-    expect(poiPoints(3)).toBe(30);
-    expect(poiPoints(5)).toBe(30);
+    expect(poiPoints(1)).toBe(8);
+    expect(poiPoints(2)).toBe(15);
+    expect(poiPoints(3)).toBe(20);
+    expect(poiPoints(5)).toBe(20);
   });
 
   it("연면적/대지면적 비율 구간을 반영한다", () => {
-    expect(densityPoints(100, 300).points).toBe(25);
-    expect(densityPoints(100, 200).points).toBe(21);
-    expect(densityPoints(100, 120).points).toBe(16);
-    expect(densityPoints(100, 80).points).toBe(10);
-    expect(densityPoints(100, 30).points).toBe(4);
+    expect(densityPoints(100, 300).points).toBe(20);
+    expect(densityPoints(100, 200).points).toBe(17);
+    expect(densityPoints(100, 120).points).toBe(13);
+    expect(densityPoints(100, 80).points).toBe(8);
+    expect(densityPoints(100, 30).points).toBe(3);
     expect(densityPoints(0, 100).points).toBe(0);
   });
 
@@ -43,11 +53,26 @@ describe("우선순위 스코어링", () => {
     expect(riceFieldPoints(["대", null]).points).toBe(0);
   });
 
+  it("건폐율이 높을수록(대지 여유가 적을수록) 가점이 크다", () => {
+    expect(sitePoints(siteAnalysisOf({ platAreaM2: 100, buildingAreaM2: 80 })).points).toBe(15);
+    expect(sitePoints(siteAnalysisOf({ platAreaM2: 100, buildingAreaM2: 60 })).points).toBe(11);
+    expect(sitePoints(siteAnalysisOf({ platAreaM2: 100, buildingAreaM2: 40 })).points).toBe(7);
+    expect(sitePoints(siteAnalysisOf({ platAreaM2: 100, buildingAreaM2: 10 })).points).toBe(3);
+  });
+
+  it("건축면적을 모르면 대지 여유 가점을 주지 않는다(0점 처리)", () => {
+    expect(sitePoints(siteAnalysisOf({ platAreaM2: 150, buildingAreaM2: 0 })).points).toBe(0);
+    expect(sitePoints(siteAnalysisOf({ platAreaM2: 150 })).points).toBe(0);
+    expect(sitePoints(siteAnalysisOf({ platAreaM2: 0, buildingAreaM2: 10 })).points).toBe(0);
+    expect(sitePoints(null).points).toBe(0);
+  });
+
   it("모든 조건이 최대면 100점", () => {
     const result = scoreCandidate({
       poi: poi(3),
       platAreaM2: 100,
       totalFloorAreaM2: 300,
+      buildingAreaM2: 70,
       farmlands: [
         { jimok: "전", distanceM: 8 },
         { jimok: "답", distanceM: 12 },
@@ -57,8 +82,9 @@ describe("우선순위 스코어링", () => {
     });
     expect(result.score).toBe(100);
     expect(result.grade).toBe("high");
-    expect(result.factors).toHaveLength(4);
+    expect(result.factors).toHaveLength(5);
     expect(result.factors.reduce((sum, f) => sum + f.points, 0)).toBe(100);
+    expect(result.version).toBe(2);
   });
 
   it("조건이 없으면 0점", () => {
@@ -84,11 +110,40 @@ describe("우선순위 스코어링", () => {
       poi: poi(1),
       platAreaM2: 120,
       totalFloorAreaM2: 180,
+      buildingAreaM2: 84,
       farmlands: [{ jimok: "답", distanceM: 15 }],
     });
     const keys = result.factors.map((f) => f.key);
-    expect(keys).toEqual(["poi", "density", "farmlandCount", "riceField"]);
-    expect(result.factors.find((f) => f.key === "poi")?.maxPoints).toBe(30);
+    expect(keys).toEqual(["poi", "density", "site", "farmlandCount", "riceField"]);
+    expect(result.factors.find((f) => f.key === "poi")?.maxPoints).toBe(20);
+    expect(result.factors.find((f) => f.key === "site")?.maxPoints).toBe(15);
+    expect(result.factors.find((f) => f.key === "site")?.detail).toContain("건폐율 70%");
     expect(result.factors.find((f) => f.key === "riceField")?.detail).toContain("답");
+  });
+
+  it("대지 여유가 넓으면 넘친 차량은 의도적 확장 정황으로 설명한다", () => {
+    const result = scoreCandidate({
+      poi: poi(2),
+      platAreaM2: 600,
+      totalFloorAreaM2: 120,
+      buildingAreaM2: 60,
+      farmlands: [{ jimok: "전", distanceM: 3 }],
+    });
+    const detail = result.factors.find((f) => f.key === "site")?.detail ?? "";
+    expect(detail).toContain("여유 540㎡");
+    expect(detail).toContain("의도적 확장 정황");
+  });
+
+  it("옛 문서처럼 건축면적이 없어도 예외 없이 항목이 채워진다", () => {
+    const result = scoreCandidate({
+      poi: poi(1),
+      platAreaM2: 200,
+      totalFloorAreaM2: 150,
+      farmlands: [{ jimok: "답", distanceM: 20 }],
+    });
+    const site = result.factors.find((f) => f.key === "site");
+    expect(site?.points).toBe(0);
+    expect(site?.detail).toContain("건축면적 미확인");
+    expect(result.score).toBeGreaterThan(0);
   });
 });

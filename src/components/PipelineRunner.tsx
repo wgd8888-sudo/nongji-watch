@@ -9,6 +9,8 @@ import { STAGE_LABEL } from "@/lib/constants";
 import { todayISO } from "@/lib/config/options";
 import { formatDateTime } from "@/lib/format";
 import { NearbyRegionPicker } from "./NearbyRegionPicker";
+import { Progress } from "./ui";
+import { cacheWindowOf, collectionOverview, formatDuration } from "@/lib/sync-status";
 import {
   AUTO_ENRICH_MAX_ROUNDS,
   MANUAL_ENRICH_MAX_ROUNDS,
@@ -110,9 +112,19 @@ export function PipelineRunner() {
   const [enrichNote, setEnrichNote] = useState<string | null>(null);
   const [enrichError, setEnrichError] = useState<string | null>(null);
   const [enrichRound, setEnrichRound] = useState(0);
+  /** 캐시 남은 시간·경과 시간 계산용 현재 시각 (실행 중에는 1초마다) */
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  /** 이번 실행 시작 시각 (진행 경과 표시) */
+  const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
   /** 같은 탭에서 채우기 요청이 겹치지 않게 막는 잠금 (자동·수동 공용) */
   const enrichRunningRef = useRef(false);
   const enrichStopRef = useRef(false);
+
+  useEffect(() => {
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), running ? 1000 : 30000);
+    return () => clearInterval(id);
+  }, [running]);
 
   const loadSyncStatus = useCallback(async (): Promise<RegionSyncStatusResponse | null> => {
     try {
@@ -208,9 +220,11 @@ export function PipelineRunner() {
     [radiusM, loadSyncStatus],
   );
 
-  const run = useCallback(async () => {
+  const run = useCallback(async (regionOverride?: string[]) => {
     setRunning(true);
+    setRunStartedAt(Date.now());
     setError(null);
+    const targetRegions = regionOverride && regionOverride.length > 0 ? regionOverride : regionCodes;
     try {
       const payload: Partial<PipelineOptions> = {
         baseDate,
@@ -218,7 +232,7 @@ export function PipelineRunner() {
         minPlatAreaM2: Math.round(minPyeong * 3.305785),
         maxPlatAreaM2: Math.round(maxPyeong * 3.305785),
         radiusM,
-        regionCodes,
+        regionCodes: targetRegions,
       };
       const response = await fetch("/api/pipeline", {
         method: "POST",
@@ -246,6 +260,7 @@ export function PipelineRunner() {
       setError(err instanceof Error ? err.message : "실행 실패");
     } finally {
       setRunning(false);
+      setRunStartedAt(null);
     }
   }, [baseDate, months, minPyeong, maxPyeong, radiusM, regionCodes, loadSyncStatus, runEnrich]);
 
@@ -407,6 +422,12 @@ export function PipelineRunner() {
               >
                 {running ? <Spinner /> : "▶"} {running ? "파이프라인 실행 중…" : "파이프라인 실행"}
               </button>
+              {running && runStartedAt ? (
+                <p className="text-[10.5px] text-ink-faint">
+                  경과 {formatDuration(nowMs - runStartedAt)} · 보통 20~50초 안에 끝나는 단계별 로그가 아래에 쌓입니다
+                  (함수 제한 60초).
+                </p>
+              ) : null}
               {error ? <p className="text-[11.5px] text-rose-300">{error}</p> : null}
             </div>
           </section>
@@ -426,29 +447,84 @@ export function PipelineRunner() {
               Firestore 실행 이력 · 시군구당 {syncStatus?.ttlHours ?? 24}시간 1회 수집
             </p>
             {syncStatus && syncStatus.regions.length > 0 ? (
-              <div className="mt-3 space-y-2">
-                {syncStatus.regions.map((region) => {
-                  const style = syncReasonStyle[region.reason] ?? syncReasonStyle.cached;
+              <>
+                {(() => {
+                  const overview = collectionOverview(
+                    syncStatus.regions,
+                    nowMs,
+                    (syncStatus.ttlHours ?? 24) * 60 * 60 * 1000,
+                  );
                   return (
-                    <div key={region.sigunguCd} className="rounded-lg border border-line-soft bg-canvas/40 px-3 py-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11.5px] font-medium text-ink">
-                          {region.regionName}
-                          <span className="mono ml-1.5 text-[10px] text-ink-faint">{region.sigunguCd}</span>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] text-ink-faint">
+                      <span className="rounded border border-line px-1.5 py-0.5 text-ink-dim">
+                        수집 가능 {overview.runnable}
+                      </span>
+                      <span className="rounded border border-line px-1.5 py-0.5">
+                        캐시 {overview.cached}
+                      </span>
+                      {overview.blocked > 0 ? (
+                        <span className="rounded border border-amber-500/30 px-1.5 py-0.5 text-amber-300/80">
+                          대기·진행 {overview.blocked}
                         </span>
-                        <span className={`inline-flex items-center gap-1.5 text-[10px] ${style.text}`}>
-                          <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} />
-                          {style.label}
+                      ) : null}
+                      {overview.failed > 0 ? (
+                        <span className="rounded border border-rose-500/30 px-1.5 py-0.5 text-rose-300/80">
+                          실패 {overview.failed}
                         </span>
-                      </div>
-                      <div className="mono mt-1 text-[10px] text-ink-faint">
-                        최근 수집 {region.lastSyncedAt ? formatDateTime(region.lastSyncedAt) : "-"} · 다음 갱신{" "}
-                        {region.nextAllowedAt ? formatDateTime(region.nextAllowedAt) : "-"} · 후보 {region.candidateCount}건
-                      </div>
+                      ) : null}
+                      {overview.nextText ? <span>가장 이른 갱신까지 {overview.nextText}</span> : null}
                     </div>
                   );
-                })}
-              </div>
+                })()}
+                <div className="mt-3 space-y-2">
+                  {syncStatus.regions.map((region) => {
+                    const window = cacheWindowOf({
+                      view: region,
+                      nowMs,
+                      ttlMs: (syncStatus.ttlHours ?? 24) * 60 * 60 * 1000,
+                    });
+                    const style = syncReasonStyle[region.reason] ?? syncReasonStyle.cached;
+                    return (
+                      <div key={region.sigunguCd} className="rounded-lg border border-line-soft bg-canvas/40 px-3 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11.5px] font-medium text-ink">
+                            {region.regionName}
+                            <span className="mono ml-1.5 text-[10px] text-ink-faint">{region.sigunguCd}</span>
+                          </span>
+                          <span className={`inline-flex items-center gap-1.5 text-[10px] ${style.text}`}>
+                            <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} />
+                            {window.label}
+                          </span>
+                        </div>
+                        {(window.state === "fresh" || window.state === "expiring") && (
+                          <div className="mt-1.5">
+                            <Progress value={Math.round(window.progress * 100)} max={100} color="#38bdf8" />
+                            <div className="mt-1 flex justify-between text-[10px] text-ink-faint">
+                              <span>캐시 {Math.round(window.progress * 100)}% 경과</span>
+                              <span>갱신까지 {window.remainingText}</span>
+                            </div>
+                          </div>
+                        )}
+                        <div className="mono mt-1 text-[10px] text-ink-faint">
+                          최근 수집 {region.lastSyncedAt ? formatDateTime(region.lastSyncedAt) : "-"} · 다음 갱신{" "}
+                          {region.nextAllowedAt ? formatDateTime(region.nextAllowedAt) : "-"} · 후보 {region.candidateCount}건
+                        </div>
+                        <p className="mt-1 text-[10px] leading-relaxed text-ink-faint">{window.note}</p>
+                        {window.runnable ? (
+                          <button
+                            type="button"
+                            onClick={() => void run([region.sigunguCd])}
+                            disabled={running}
+                            className="mt-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                          >
+                            지금 {region.regionName}만 수집
+                          </button>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
             ) : (
               <p className="mt-3 text-[11px] text-ink-faint">
                 아직 수집 이력이 없습니다. 처음 실행하는 시군구는 이번에 수집하고, 다음 24시간은 캐시를 씁니다.
@@ -707,9 +783,18 @@ FIREBASE_API_KEY=`}</pre>
                   );
                 })}
                 {running ? (
-                  <div className="flex items-center gap-2 pt-1 text-[11px] text-ink-faint">
+                  <div className="mb-2 flex items-center gap-2 text-[11px] text-ink-faint">
                     <Spinner size={12} /> 다음 단계를 처리하고 있습니다…
                   </div>
+                ) : null}
+                {running ? (
+                  <ul className="mb-3 space-y-0.5 pl-6 text-[10.5px] text-ink-faint">
+                    {(["cache", "collect", "filter", "spatial", "poi", "score", "store"] as const)
+                      .filter((stage) => !(summary?.stages ?? []).some((log) => log.stage === stage))
+                      .map((stage) => (
+                        <li key={`pending-${stage}`}>· {STAGE_LABEL[stage] ?? stage} — 대기</li>
+                      ))}
+                  </ul>
                 ) : null}
               </div>
             )}

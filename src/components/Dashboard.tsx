@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Candidate, DataMode, DataStatus, Region, RunSummary } from "@/lib/types";
+import type { Candidate, DataMode, DataStatus, Region, RegionSyncView, RunSummary } from "@/lib/types";
 import { CandidateDrawer } from "./CandidateDrawer";
 import { FieldNotesBackup } from "./FieldNotesBackup";
 import { NearbyRegionPicker } from "./NearbyRegionPicker";
@@ -11,6 +11,8 @@ import { formatDateTime, formatNumber } from "@/lib/format";
 import { todayISO } from "@/lib/config/options";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
 import { PRIORITY_GROUP_ORDER_NOTE, priorityGroupOf, priorityReasonOf, vehicleProfileOf } from "@/lib/priority";
+import { cacheWindowOf, collectionOverview } from "@/lib/sync-status";
+import { siteAnalysisOf } from "@/lib/site-analysis";
 import {
   NAME_FILTER_OPTIONS,
   candidateSearchText,
@@ -69,6 +71,26 @@ export function Dashboard() {
   const [knownRegions, setKnownRegions] = useState<Record<string, RegionOption>>({});
   /** 인접 농지 출처 (팜맵 판독 · 연속지적도) */
   const [parcelSource, setParcelSource] = useState<ConfigResponse["parcelSource"]>(undefined);
+  /** 시군구 수집 캐시 상태 (지역 칩 옆에 마지막 수집·캐시 만료 시각을 보여 준다) */
+  const [syncRegions, setSyncRegions] = useState<RegionSyncView[]>([]);
+  const [cacheTtlHours, setCacheTtlHours] = useState(24);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const loadSyncStatus = useCallback(async () => {
+    try {
+      const response = await fetch("/api/pipeline", { cache: "no-store" });
+      const data = (await response.json()) as { regions?: RegionSyncView[]; ttlHours?: number };
+      setSyncRegions(Array.isArray(data.regions) ? data.regions : []);
+      if (typeof data.ttlHours === "number" && data.ttlHours > 0) setCacheTtlHours(data.ttlHours);
+    } catch {
+      // 캐시 상태는 보조 정보이므로 실패해도 목록을 막지 않는다.
+    }
+  }, []);
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -87,6 +109,7 @@ export function Dashboard() {
 
   useEffect(() => {
     void load();
+    void loadSyncStatus();
     fetch("/api/config")
       .then((r) => r.json())
       .then((data: ConfigResponse) => {
@@ -104,9 +127,10 @@ export function Dashboard() {
       .catch(() => undefined);
   }, [load]);
 
-  const runPipeline = useCallback(async () => {
+  const runPipeline = useCallback(async (regionOverride?: string[]) => {
     setRunning(true);
     setRunNote(null);
+    const targetRegions = regionOverride && regionOverride.length > 0 ? regionOverride : runRegions;
     try {
       const response = await fetch("/api/pipeline", {
         method: "POST",
@@ -117,7 +141,7 @@ export function Dashboard() {
           minPlatAreaM2: Math.round(minPyeong * 3.305785),
           maxPlatAreaM2: Math.round(maxPyeong * 3.305785),
           radiusM,
-          regionCodes: runRegions,
+          regionCodes: targetRegions,
         }),
       });
       const data = (await response.json()) as { ok: boolean; summary?: RunSummary; error?: string };
@@ -149,12 +173,13 @@ export function Dashboard() {
       }
       setRunNote(notes.join(" "));
       await load();
+      await loadSyncStatus();
     } catch (err) {
       setRunNote(err instanceof Error ? err.message : "파이프라인 실행 실패");
     } finally {
       setRunning(false);
     }
-  }, [baseDate, months, minPyeong, maxPyeong, radiusM, runRegions, load]);
+  }, [baseDate, months, minPyeong, maxPyeong, radiusM, runRegions, load, loadSyncStatus]);
 
   // 상호 필터는 마지막에 적용해, 버튼 옆 숫자가 현재 지역·등급·검색 조건 안의 건수를 보여주게 한다.
   const scoped = useMemo(() => {
@@ -364,6 +389,67 @@ export function Dashboard() {
             defaultRegions={regions.map((region) => ({ code: region.code, name: region.name, sido: region.sido }))}
             recommendedMax={RECOMMENDED_MAX_REGIONS}
           />
+          {syncRegions.length > 0 ? (
+            <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+              <span className="text-[10.5px] font-medium text-ink-faint">지역 수집 상태</span>
+              {(() => {
+                const overview = collectionOverview(syncRegions, nowMs, cacheTtlHours * 60 * 60 * 1000);
+                return (
+                  <span className="text-[10px] text-ink-faint">
+                    수집 가능 {overview.runnable} · 캐시 {overview.cached}
+                    {overview.nextText ? ` · 가장 이른 갱신까지 ${overview.nextText}` : ""}
+                  </span>
+                );
+              })()}
+              {syncRegions.map((region) => {
+                const window = cacheWindowOf({
+                  view: region,
+                  nowMs,
+                  ttlMs: cacheTtlHours * 60 * 60 * 1000,
+                });
+                const tone =
+                  window.state === "expired" || window.state === "never"
+                    ? "border-emerald-500/30 text-emerald-300"
+                    : window.state === "expiring"
+                      ? "border-amber-500/30 text-amber-300"
+                      : window.state === "cooldown" || window.state === "error"
+                        ? "border-rose-500/30 text-rose-300"
+                        : "border-line text-ink-dim";
+                return (
+                  <span
+                    key={`sync-${region.sigunguCd}`}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] ${tone}`}
+                    title={`${window.note}${
+                      region.lastSyncedAt ? ` (최근 수집 ${formatDateTime(region.lastSyncedAt)})` : ""
+                    }`}
+                  >
+                    <span className="font-medium">{region.regionName}</span>
+                    <span className="opacity-80">
+                      {window.state === "fresh" || window.state === "expiring"
+                        ? `${window.remainingText} 남음`
+                        : window.label}
+                    </span>
+                    {window.runnable ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRunRegions([region.sigunguCd]);
+                          void runPipeline([region.sigunguCd]);
+                        }}
+                        disabled={running}
+                        className="rounded border border-current px-1 text-[9.5px] font-semibold hover:bg-white/10 disabled:opacity-50"
+                      >
+                        수집
+                      </button>
+                    ) : null}
+                  </span>
+                );
+              })}
+              <Link href="/pipeline" className="text-[10px] text-ink-faint underline-offset-2 hover:text-ink-dim hover:underline">
+                상세
+              </Link>
+            </div>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -677,6 +763,14 @@ export function Dashboard() {
                     <td className="mono px-3 py-3 text-right text-ink-dim">
                       {formatNumber(candidate.platAreaPyeong, 1)}평
                       <div className="text-[10.5px] text-ink-faint">{formatNumber(candidate.platAreaM2)}㎡</div>
+                      {(() => {
+                        const site = siteAnalysisOf(candidate);
+                        return site.valid ? (
+                          <div className="text-[10px] text-ink-faint">
+                            건폐율 {site.coveragePercent}% · 여유 {site.cars}대
+                          </div>
+                        ) : null;
+                      })()}
                     </td>
                     <td className="px-3 py-3 text-center">
                       {candidateLandStatus(candidate) !== "verified" ? (
@@ -717,7 +811,9 @@ export function Dashboard() {
       </div>
 
       <p className="text-[11px] leading-relaxed text-ink-faint">
-        점수는 지도 장소 매칭 30 · 대지 대비 연면적 밀도 25 · 인접 전·답·과 필지 수 25 · 전(밭) 포함 20의 합산입니다.
+        점수는 지도 장소 매칭 20 · 대지 대비 연면적 밀도 20 · 인접 전·답·과 필지 수 25 · 전(밭) 포함 20 · 대지
+        여유(건폐율·주차 수용 여력) 15의 합산입니다(산식 v2, 100점). 건폐율이 높아 대지 안에 차를 세울 자리가 적을수록
+        가점이 커집니다 — 여유가 넓은데 차량이 넘치는 경우는 드로어에서 따로 짚어 줍니다.
         기본 순서는 <b className="text-ink-dim">실영업 검증 + 차량유입 높은 업종(카페·음식점·마트·캠핑·세차·자재·물류)
         → 검증된 일반 업종 → 수동 확인</b>이며, 같은 단계끼리는 점수에 차량유입 가중(높음 +20 · 보통 +8)을 더한
         정렬 지수 · 점수 · 인접 필지 순으로 비교합니다. 인접 농지는 {landSourceLabel ?? "소스"} 기준이며, 판독되지 않은

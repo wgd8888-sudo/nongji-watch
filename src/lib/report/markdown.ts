@@ -3,6 +3,7 @@ import { DATA_STATUS_LABEL, GRADE_LABEL } from "../constants";
 import { formatDateTime, floorTextOf } from "../format";
 import { resolveDisplayName } from "../display-name";
 import { candidateMapLinks, parcelMapLinks, type MapLinks } from "../map-links";
+import { siteAnalysisOf } from "../site-analysis";
 import {
   PRIORITY_GROUP_LABEL,
   PRIORITY_GROUP_ORDER_NOTE,
@@ -127,6 +128,12 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
         floors ? ` / ${floors}` : ""
       }`,
     );
+    const site = siteAnalysisOf(candidate);
+    if (site.valid) {
+      lines.push(
+        `- 건폐율 ${site.coveragePercent}% · 대지 여유 ${site.openAreaM2}㎡ (약 ${site.cars}대, ${site.levelLabel ?? "-"})`,
+      );
+    }
     lines.push(
       `- 지도 검증: ${DATA_STATUS_LABEL[candidate.poi.status]}${
         candidate.poi.primaryName ? ` — ${candidate.poi.primaryName}` : ""
