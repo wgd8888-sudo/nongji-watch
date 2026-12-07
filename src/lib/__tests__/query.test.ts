@@ -153,4 +153,19 @@ describe("후보 필터 쿼리", () => {
     expect(fileNameTagOf({ name: "without" })).toBe("상호없음");
     expect(fileNameTagOf({})).toBeNull();
   });
+
+  it("방문 기록 선택(visit=recorded + id)을 표기로 받는다", () => {
+    const params = new URLSearchParams();
+    params.append("visit", "recorded");
+    params.append("id", "a");
+    params.append("id", "b");
+    const filter = parseFilter(params);
+    expect(filter.visit).toBe("recorded");
+    expect(filter.ids).toEqual(["a", "b"]);
+    expect(describeCandidateFilter(filter)).toEqual(["📝 방문 기록 있음만 (2건)"]);
+    expect(fileNameTagOf(filter)).toBe("방문기록");
+    // id 없이 visit 만 오면 표기하지 않는다(서버는 방문 기록을 모른다).
+    expect(describeCandidateFilter({ visit: "recorded" })).toEqual([]);
+    expect(parseFilter(new URLSearchParams("")).visit).toBeUndefined();
+  });
 });

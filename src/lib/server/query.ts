@@ -16,6 +16,8 @@ export interface CandidateFilter {
   name?: NameFilter;
   /** 차량유입 필터: high = 🚗 차량유입 높음만 */
   vehicle?: "high";
+  /** 브라우저에 저장된 방문 기록 기준 선택 — id 목록과 함께 왔을 때만 표기에 쓴다 */
+  visit?: "recorded";
 }
 
 export function parseFilter(searchParams: URLSearchParams): CandidateFilter {
@@ -29,6 +31,7 @@ export function parseFilter(searchParams: URLSearchParams): CandidateFilter {
   const query = searchParams.get("q")?.trim();
   const name = parseNameFilter(searchParams.get("name"));
   const vehicleRaw = (searchParams.get("vehicle") ?? "").trim().toLowerCase();
+  const visitRaw = (searchParams.get("visit") ?? "").trim().toLowerCase();
 
   return {
     regions: list("region"),
@@ -39,6 +42,7 @@ export function parseFilter(searchParams: URLSearchParams): CandidateFilter {
     ids: list("id"),
     name,
     vehicle: vehicleRaw === "high" ? "high" : undefined,
+    visit: visitRaw === "recorded" ? "recorded" : undefined,
   };
 }
 
@@ -96,7 +100,10 @@ export function describeCandidateFilter(filter: CandidateFilter): string[] {
   if (filter.name && filter.name !== "all") parts.push(`상호 ${NAME_FILTER_LABEL[filter.name]}`);
   if (filter.minScore !== undefined) parts.push(`최소 ${filter.minScore}점`);
   if (filter.query) parts.push(`검색 "${filter.query}"`);
-  if (filter.ids && filter.ids.length > 0) parts.push(`선택 ${filter.ids.length}건`);
+  if (filter.ids && filter.ids.length > 0) {
+    // 방문 기록은 브라우저에만 있으므로 화면이 넘긴 ID 목록이 곲 그 목록이다.
+    parts.push(filter.visit === "recorded" ? `📝 방문 기록 있음만 (${filter.ids.length}건)` : `선택 ${filter.ids.length}건`);
+  }
   return parts;
 }
 
@@ -109,5 +116,6 @@ export function fileNameTagOf(filter: CandidateFilter): string | null {
     if (label) tags.push(label.replace(/\s+/g, ""));
   }
   if (filter.name && filter.name !== "all") tags.push(filter.name === "with" ? "상호있음" : "상호없음");
+  if (filter.visit === "recorded" && filter.ids && filter.ids.length > 0) tags.push("방문기록");
   return tags.length > 0 ? tags.join("_") : null;
 }

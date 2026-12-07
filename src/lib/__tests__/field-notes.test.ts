@@ -12,6 +12,7 @@ import {
   fieldNoteSummary,
   FIELD_NOTE_VERSION,
   getFieldNote,
+  hasVisitRecord,
   isDateString,
   isFieldNoteEmpty,
   kstDateString,
@@ -24,6 +25,8 @@ import {
   serializeFieldNotes,
   setFieldNote,
   toggleFieldNoteCheck,
+  matchesVisitFilter,
+  visitedCandidateIds,
   visitRecordMarkdown,
   writeFieldNotes,
   type FieldNoteStorage,
@@ -399,5 +402,41 @@ describe("현장 방문 기록 — 백업 내보내기/가져오기", () => {
     expect(fieldNotesBackupFileName("2026-12-04T15:30:00.000Z")).toBe(
       "농지워치_현장기록_백업_20261205.json",
     );
+  });
+});
+
+describe("현장 방문 기록 — 방문 기록 필터", () => {
+  const visited = normalizeFieldNote({ visitDate: "2026-12-04" });
+  const parked = normalizeFieldNote({ parkingCount: "6" });
+  const memoOnly = normalizeFieldNote({ memo: "뒤편 성토 확인" });
+  const checkedOnly = normalizeFieldNote({ checkedKeys: ["parking-lot"] });
+  const notes = {
+    "cand-visited": visited,
+    "cand-parked": parked,
+    "cand-memo": memoOnly,
+    "cand-checked": checkedOnly,
+  };
+
+  it("방문일·동시 주차·메모가 있어야 방문 기록으로 본다 (체크만 한 것은 제외)", () => {
+    expect(hasVisitRecord(visited)).toBe(true);
+    expect(hasVisitRecord(parked)).toBe(true);
+    expect(hasVisitRecord(memoOnly)).toBe(true);
+    expect(hasVisitRecord(checkedOnly)).toBe(false);
+    expect(hasVisitRecord(undefined)).toBe(false);
+    expect(hasVisitRecord(emptyFieldNote())).toBe(false);
+  });
+
+  it("방문 기록이 있는 후보 ID만 정렬해 돌려준다", () => {
+    expect(visitedCandidateIds(notes)).toEqual(["cand-memo", "cand-parked", "cand-visited"]);
+    expect(visitedCandidateIds({})).toEqual([]);
+  });
+
+  it("필터는 전체·방문 기록 있음만을 구분한다", () => {
+    expect(matchesVisitFilter(notes, "cand-visited", "all")).toBe(true);
+    expect(matchesVisitFilter(notes, "cand-unknown", "all")).toBe(true);
+    expect(matchesVisitFilter(notes, "cand-visited", "recorded")).toBe(true);
+    expect(matchesVisitFilter(notes, "cand-checked", "recorded")).toBe(false);
+    expect(matchesVisitFilter(notes, "cand-unknown", "recorded")).toBe(false);
+    expect(matchesVisitFilter(notes, null, "recorded")).toBe(false);
   });
 });

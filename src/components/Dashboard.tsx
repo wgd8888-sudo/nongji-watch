@@ -13,6 +13,7 @@ import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
 import { PRIORITY_GROUP_ORDER_NOTE, priorityGroupOf, priorityReasonOf, vehicleProfileOf } from "@/lib/priority";
 import { cacheWindowOf, collectionOverview } from "@/lib/sync-status";
 import { siteAnalysisOf } from "@/lib/site-analysis";
+import { FIELD_NOTES_EVENT, hasVisitRecord, readFieldNotes, type FieldNotes } from "@/lib/field-notes";
 import {
   NAME_FILTER_OPTIONS,
   candidateSearchText,
@@ -59,6 +60,10 @@ export function Dashboard() {
   const [nameFilter, setNameFilter] = useState<NameFilter>("all");
   /** 차량유입 높은 업종만 보기 (현장 확인 1순위) */
   const [vehicleHighOnly, setVehicleHighOnly] = useState(false);
+  /** 현장 방문 기록이 있는 후보만 보기 (기록은 이 브라우저에만 저장됨) */
+  const [visitOnly, setVisitOnly] = useState(false);
+  /** 브라우저에 저장된 현장 방문 기록 (드로어에서 저장하면 이벤트로 다시 읽는다) */
+  const [fieldNotes, setFieldNotes] = useState<FieldNotes>({});
   const [query, setQuery] = useState("");
 
   const [baseDate, setBaseDate] = useState(todayISO());
@@ -92,6 +97,18 @@ export function Dashboard() {
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 30000);
     return () => clearInterval(id);
+  }, []);
+
+  // 현장 방문 기록은 localStorage에만 있다 — 드로어 저장·다른 탭 변경을 목록 필터에 반영한다.
+  useEffect(() => {
+    const sync = () => setFieldNotes(readFieldNotes());
+    sync();
+    window.addEventListener(FIELD_NOTES_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(FIELD_NOTES_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
   }, []);
 
   const load = useCallback(async () => {
@@ -210,8 +227,15 @@ export function Dashboard() {
     () =>
       scoped
         .filter((candidate) => matchesNameFilter(candidate, nameFilter))
-        .filter((candidate) => !vehicleHighOnly || vehicleProfileOf(candidate).tier === "high"),
-    [scoped, nameFilter, vehicleHighOnly],
+        .filter((candidate) => !vehicleHighOnly || vehicleProfileOf(candidate).tier === "high")
+        .filter((candidate) => !visitOnly || hasVisitRecord(fieldNotes[candidate.id])),
+    [scoped, nameFilter, vehicleHighOnly, visitOnly, fieldNotes],
+  );
+
+  /** 현재 지역·등급·검색 조건 안에서 방문 기록이 있는 후보 수 (필터 버튼 옆 숫자) */
+  const visitCount = useMemo(
+    () => scoped.filter((candidate) => hasVisitRecord(fieldNotes[candidate.id])).length,
+    [scoped, fieldNotes],
   );
 
   const stats = useMemo(() => {
@@ -279,7 +303,12 @@ export function Dashboard() {
 
   /** 지금 화면에 보이는 필터를 리포트·내보내기 링크로 넘긴다(필터된 목록 그대로). */
   const filterActive =
-    regionFilter.length > 0 || gradeFilter.length > 0 || nameFilter !== "all" || vehicleHighOnly || Boolean(query.trim());
+    regionFilter.length > 0 ||
+    gradeFilter.length > 0 ||
+    nameFilter !== "all" ||
+    vehicleHighOnly ||
+    visitOnly ||
+    Boolean(query.trim());
 
   const reportHref = useMemo(() => {
     const params = new URLSearchParams();
@@ -287,10 +316,15 @@ export function Dashboard() {
     if (gradeFilter.length === 1) params.set("grade", gradeFilter[0]);
     if (nameFilter !== "all") params.set("name", nameFilter);
     if (vehicleHighOnly) params.set("vehicle", "high");
+    if (visitOnly) {
+      // 방문 기록은 브라우저에만 있으므로, 지금 보이는 후보 ID를 그대로 넘겨 같은 목록을 연다.
+      params.set("visit", "recorded");
+      for (const candidate of filtered) params.append("id", candidate.id);
+    }
     if (query.trim()) params.set("q", query.trim());
     const qs = params.toString();
     return qs ? `/reports?${qs}` : "/reports";
-  }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, query]);
+  }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, visitOnly, filtered, query]);
 
   const exportCsvHref = useMemo(() => {
     const params = new URLSearchParams({ format: "csv" });
@@ -298,9 +332,13 @@ export function Dashboard() {
     if (gradeFilter.length > 0) params.set("grade", gradeFilter.join(","));
     if (nameFilter !== "all") params.set("name", nameFilter);
     if (vehicleHighOnly) params.set("vehicle", "high");
+    if (visitOnly) {
+      params.set("visit", "recorded");
+      for (const candidate of filtered) params.append("id", candidate.id);
+    }
     if (query.trim()) params.set("q", query.trim());
     return `/api/export?${params.toString()}`;
-  }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, query]);
+  }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, visitOnly, filtered, query]);
 
   return (
     <div className="space-y-6">
@@ -535,6 +573,26 @@ export function Dashboard() {
             </button>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-medium text-ink-faint">현장</span>
+            <button
+              type="button"
+              onClick={() => setVisitOnly((prev) => !prev)}
+              title="이 브라우저에 방문일·주차·메모를 남긴 후보만 봅니다 (체크만 한 기록은 제외)"
+              className={`rounded-full border px-3 py-1 text-[11.5px] transition-colors ${
+                visitOnly
+                  ? "border-sky-500/40 bg-sky-500/10 text-sky-300"
+                  : "border-line text-ink-faint hover:text-ink-dim"
+              }`}
+            >
+              📝 방문 기록 있음만
+              <span className="ml-1.5 text-[10.5px] opacity-70">{visitCount}</span>
+            </button>
+            {visitCount > 0 && !visitOnly ? (
+              <span className="text-[10px] text-ink-faint">방문 기록은 이 브라우저에만 저장됩니다</span>
+            ) : null}
+          </div>
+
           <div className="ml-auto flex items-center gap-2">
             <input
               value={query}
@@ -542,7 +600,7 @@ export function Dashboard() {
               placeholder="상호 · 주소 · PNU 검색"
               className="w-56 rounded-lg border border-line bg-canvas/60 px-3 py-1.5 text-[12px] text-ink outline-none placeholder:text-ink-faint focus:border-emerald-500/40"
             />
-            {(regionFilter.length > 0 || gradeFilter.length > 0 || nameFilter !== "all" || vehicleHighOnly || query) ? (
+            {(regionFilter.length > 0 || gradeFilter.length > 0 || nameFilter !== "all" || vehicleHighOnly || visitOnly || query) ? (
               <button
                 type="button"
                 onClick={() => {
@@ -550,6 +608,7 @@ export function Dashboard() {
                   setGradeFilter([]);
                   setNameFilter("all");
                   setVehicleHighOnly(false);
+                  setVisitOnly(false);
                   setQuery("");
                 }}
                 className="text-[11px] text-ink-faint underline-offset-2 hover:text-ink-dim hover:underline"

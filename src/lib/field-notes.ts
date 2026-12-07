@@ -155,6 +155,35 @@ export function getFieldNote(notes: FieldNotes, candidateId: string | null | und
   return notes[candidateId] ?? emptyFieldNote();
 }
 
+/** 현장 방문 기록 필터 — 전체 / 방문 기록 있음만 */
+export type VisitFilter = "all" | "recorded";
+
+/**
+ * 실제 방문의 흔적(방문일·동시 주차·메모)이 있는 기록인가.
+ * 체크리스트만 체크한 기록은 “방문 기록”으로 보지 않는다(현장에 가지 않고도 누를 수 있으므로).
+ */
+export function hasVisitRecord(note: FieldNote | null | undefined): boolean {
+  if (!note) return false;
+  return Boolean(note.visitDate || note.parkingCount || note.memo);
+}
+
+/** 저장된 기록 중 방문 기록이 있는 후보 ID 목록 (정렬 고정) */
+export function visitedCandidateIds(notes: FieldNotes): string[] {
+  return Object.keys(notes)
+    .filter((id) => hasVisitRecord(notes[id]))
+    .sort();
+}
+
+/** 후보 1건이 방문 기록 필터를 통과하는가 */
+export function matchesVisitFilter(
+  notes: FieldNotes,
+  candidateId: string | null | undefined,
+  filter: VisitFilter,
+): boolean {
+  if (filter === "all") return true;
+  return hasVisitRecord(getFieldNote(notes, candidateId));
+}
+
 /** 후보 1건의 기록을 바꾼 새 묶음을 돌려준다. 빈 기록이 되면 키를 지운다. */
 export function setFieldNote(notes: FieldNotes, candidateId: string, note: FieldNote): FieldNotes {
   if (!isCandidateId(candidateId)) return notes;
