@@ -93,6 +93,9 @@ export class KakaoPoiProvider implements PoiProviderAdapter {
         distanceM: best.distance !== null ? Math.round(best.distance * 10) / 10 : null,
         nameSimilarity: Math.round(best.similarity * 100) / 100,
         message: best.reason,
+        // 매칭된 장소의 좌표(x=경도, y=위도) — 후보 자체 좌표로 저장한다(무료 쿼터, 추가 호출 없음).
+        lat: Number(best.doc.y) || null,
+        lng: Number(best.doc.x) || null,
         checkedAt,
       };
     } catch (error) {

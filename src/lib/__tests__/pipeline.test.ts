@@ -5,6 +5,7 @@ import { promises as fs } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { runPipeline } from "../pipeline/runner";
 import { createAdapters } from "../adapters";
+import type { AdapterBundle } from "../adapters";
 import { LocalJsonStore } from "../store/local";
 import { MemoryRegionSyncStore } from "../store/region-sync-local";
 import { M2_PER_PYEONG } from "../constants";
@@ -119,5 +120,55 @@ describe("파이프라인 (목업 모드 · 테스트 전용)", () => {
     expect(summary.candidates.length).toBeLessThan(11);
     expect(summary.candidates.every((c) => c.platAreaM2 <= 166)).toBe(true);
     expect(summary.candidates.some((c) => c.platAreaM2 > 166)).toBe(false);
+  });
+
+  it("지도 POI 매칭 장소 좌표를 후보 자체 좌표로 저장한다", async () => {
+    const base = createAdapters({ allowMock: true });
+    const bundle: AdapterBundle = {
+      ...base,
+      poi: {
+        name: "테스트 지도",
+        live: true,
+        verify: async () => ({
+          status: "verified",
+          matchedCount: 1,
+          respondedCount: 1,
+          primaryName: "테스트 카페",
+          primaryCategory: "카페",
+          providers: [
+            {
+              provider: "kakao",
+              status: "verified",
+              matchedName: "테스트 카페",
+              category: "카페",
+              address: "충북 진천군 덕산읍 용몽리 379",
+              distanceM: 2.1,
+              nameSimilarity: 1,
+              message: null,
+              lat: 36.910435,
+              lng: 127.516799,
+              checkedAt: "2026-12-07T00:00:00.000Z",
+            },
+          ],
+          checkedAt: "2026-12-07T00:00:00.000Z",
+        }),
+      },
+    };
+    const store = new LocalJsonStore(tempPath());
+    const summary = await runPipeline(
+      { baseDate: "2026-11-29", months: 18 },
+      { adapters: bundle, store, regionSync: new MemoryRegionSyncStore(0, 0), allowMock: true },
+    );
+
+    expect(summary.candidates.length).toBeGreaterThan(0);
+    for (const candidate of summary.candidates) {
+      expect(candidate.lat).toBe(36.910435);
+      expect(candidate.lng).toBe(127.516799);
+      expect(candidate.coordSource).toBe("kakao");
+      expect(candidate.coordPrecision).toBe("place");
+    }
+    const saved = await store.get(summary.candidates[0].id);
+    expect(saved?.lat).toBe(36.910435);
+    expect(saved?.coordPrecision).toBe("place");
   });
 });

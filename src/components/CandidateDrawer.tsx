@@ -8,6 +8,7 @@ import { DATA_STATUS_LABEL, GRADE_LABEL, LAND_SOURCE_LABEL, M2_PER_PYEONG } from
 import { resolveDisplayName } from "@/lib/display-name";
 import { floorTextOf, formatDateTime, formatNumber } from "@/lib/format";
 import { candidateMapLinks, parcelMapLinks } from "@/lib/map-links";
+import { candidateCoordinate, coordPointText, coordSourceText } from "@/lib/coords";
 import { EPEOPLE_URL, buildFieldReport } from "@/lib/field-report";
 import { siteAnalysisOf } from "@/lib/site-analysis";
 import { regionContactNote } from "@/lib/region-contacts";
@@ -85,6 +86,7 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
   const vehicle = vehicleProfileOf(candidate);
   const group = priorityGroupOf(candidate);
   const links = candidateMapLinks(candidate, { name: display.name });
+  const coordinate = candidateCoordinate(candidate);
   const fieldReport = buildFieldReport(candidate);
   const site = siteAnalysisOf(candidate);
   const note = getFieldNote(notes, candidate.id);
@@ -236,6 +238,15 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
               <div>
                 <dt className="text-ink-faint">층수</dt>
                 <dd className="mono mt-0.5 text-ink">{floorTextOf(candidate.floorCount) ?? "-"}</dd>
+              </div>
+              <div>
+                <dt className="text-ink-faint">좌표</dt>
+                <dd className="mono mt-0.5 text-ink">
+                  {coordinate ? coordPointText(coordinate) : "-"}
+                  <span className="ml-1 font-sans text-[11px] text-ink-faint">
+                    {coordinate ? coordSourceText(coordinate.coordSource, coordinate.coordPrecision) : "좌표 미저장"}
+                  </span>
+                </dd>
               </div>
             </dl>
           </section>
@@ -719,9 +730,12 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                 구글 지도
               </a>
             </div>
-            {links.roadviewUrl && links.roadviewSource === "nearestFarmland" ? (
+            {links.roadviewUrl && links.roadviewBasis ? (
               <p className="text-[10.5px] leading-relaxed text-ink-faint">
-                로드뷰는 후보 필지 경계에 맞닿은 가장 가까운 인접 필지 좌표에서 열립니다(건물 좌표 미저장).
+                로드뷰 기준: {links.roadviewBasis}
+                {links.roadviewSource === "nearestFarmland"
+                  ? " — 후보 자체 좌표가 없어 경계에 맞닿은 인접 필지 지점에서 열립니다."
+                  : ""}
               </p>
             ) : null}
           </div>

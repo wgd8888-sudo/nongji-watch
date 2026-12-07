@@ -23,6 +23,7 @@ import { LocalJsonStore } from "../store/local";
 import type { CachedDong, RegionAcquireResult, RegionSyncStore } from "../store/region-sync";
 import { earliestNextSync, regionSyncLockMs, regionSyncTtlHours, regionSyncTtlMs, toRegionSyncView } from "../store/region-sync";
 import { ensureRegion } from "../config/regions";
+import { candidateCoordinateOf } from "../coords";
 import { mapWithConcurrency } from "../async";
 import { formatDateTime } from "../format";
 import type { BuildingRecord, LandSourceKind, PoiSummary } from "../types";
@@ -87,6 +88,8 @@ function buildCandidate(params: {
   const pnu = ensurePnu(record);
   const id = pnu ?? `rec-${record.sigunguCode || "00000"}-${record.sourceId}`;
   const platAreaPyeong = m2ToPyeong(record.platAreaM2);
+  // 후보 자체 좌표: POI 장소 매칭 좌표(정확) → 지번 주소 지오코딩 좌표(이번 실행에서 확보한 record 좌표)
+  const coordinate = candidateCoordinateOf({ poi, lat: record.lat, lng: record.lng });
   const farmlandStats = farmlandStatsOf(farmlands);
   const score = scoreCandidate({
     poi,
@@ -117,6 +120,10 @@ function buildCandidate(params: {
     floorCount: record.floorCount,
     platAreaPyeong,
     poi,
+    lat: coordinate?.lat ?? null,
+    lng: coordinate?.lng ?? null,
+    coordSource: coordinate?.coordSource,
+    coordPrecision: coordinate?.coordPrecision,
     farmlands,
     landSource,
     farmlandStats,

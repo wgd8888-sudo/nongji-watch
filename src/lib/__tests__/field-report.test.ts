@@ -228,6 +228,23 @@ describe("지자체 민원 초안", () => {
     expect(draft.body).not.toContain("로드뷰:");
   });
 
+  it("로드뷰 기준 지점을 후보 지점/최근접 인접 필지로 구분해 적는다", () => {
+    const nearest = buildFieldReport(candidate(), { generatedAt: "2026-12-07T00:00:00.000Z" });
+    expect(nearest.draft.body).toContain("(기준: 최근접 인접 필지 좌표 (용몽리 106-3 · 0m))");
+    expect(nearest.notes.join("\n")).toContain("후보 자체 좌표가 없어");
+    expect(nearest.markdown).toContain("| 로드뷰 기준 | 최근접 인접 필지 좌표 (용몽리 106-3 · 0m) |");
+
+    const own = buildFieldReport(
+      candidate({ lat: 36.91, lng: 127.51, coordSource: "kakao", coordPrecision: "place" }),
+      { generatedAt: "2026-12-07T00:00:00.000Z" },
+    );
+    expect(own.draft.body).toContain(
+      "로드뷰: https://map.kakao.com/link/roadview/36.91,127.51 (기준: 후보 지점 좌표 (카카오 장소 검색))",
+    );
+    expect(own.notes.join("\n")).toContain("로드뷰는 후보 지점 좌표(후보 지점 좌표 (카카오 장소 검색))를 기준으로 엽니다.");
+    expect(own.markdown).toContain("| 로드뷰 기준 | 후보 지점 좌표 (카카오 장소 검색) |");
+  });
+
   it("인접 필지 법정동은 같은 법정동코드면 후보의 리 단위 이름을 쓴다", () => {
     const draft = buildComplaintDraft(
       candidate({

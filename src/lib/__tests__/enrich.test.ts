@@ -206,4 +206,70 @@ describe("인접 농지 채우기 (팜맵)", () => {
       ),
     ).rejects.toThrow(/연동/);
   });
+
+  it("좌표가 없는 후보에 카카오 주소 검색 좌표를 저장한다 (점수·인접 필지는 그대로)", async () => {
+    const store = new LocalJsonStore(tempPath());
+    const before = candidate({ landStatus: "verified", landSource: "farmmap" });
+    await store.upsert([before]);
+    const scoreBefore = (await store.get(before.id))?.score.score;
+
+    let geocodeCalls = 0;
+    let nearbyLat: number | null | undefined;
+    const bundle = farmmapBundle([parcel()]);
+    bundle.parcels.geocode = async () => {
+      geocodeCalls += 1;
+      return { lat: 36.9103966, lng: 127.5165125 };
+    };
+    const originalNearby = bundle.parcels.findNearby;
+    bundle.parcels.findNearby = async (query) => {
+      nearbyLat = query.lat;
+      return originalNearby(query);
+    };
+
+    const result = await enrichFarmlands({}, { store, adapters: bundle });
+
+    expect(result.coordsUpdated).toBe(1);
+    expect(result.coordsMissing).toBe(0);
+    expect(result.coordsRemaining).toBe(0);
+    expect(geocodeCalls).toBe(1);
+
+    const after = await store.get(before.id);
+    expect(after?.lat).toBe(36.9103966);
+    expect(after?.lng).toBe(127.5165125);
+    expect(after?.coordSource).toBe("kakao");
+    expect(after?.coordPrecision).toBe("address");
+    // 좌표만 더한 갱신 — 점수·인접 필지·수집 횟수는 그대로
+    expect(after?.score.score).toBe(scoreBefore);
+    expect(after?.farmlands).toEqual([]);
+    expect(after?.seenCount).toBe(3);
+    // 인접 농지를 건너뛸 때는 findNearby 를 호출하지 않는다.
+    expect(nearbyLat).toBeUndefined();
+  });
+
+  it("이미 좌표가 있으면 다시 지오코딩하지 않고 그 좌표로 반경을 조회한다", async () => {
+    const store = new LocalJsonStore(tempPath());
+    await store.upsert([candidate({ lat: 36.91, lng: 127.51, coordSource: "kakao", coordPrecision: "place" })]);
+
+    let geocodeCalls = 0;
+    let nearbyLat: number | null | undefined;
+    const bundle = farmmapBundle([parcel()]);
+    bundle.parcels.geocode = async () => {
+      geocodeCalls += 1;
+      return { lat: 36.9103966, lng: 127.5165125 };
+    };
+    const originalNearby = bundle.parcels.findNearby;
+    bundle.parcels.findNearby = async (query) => {
+      nearbyLat = query.lat;
+      return originalNearby(query);
+    };
+
+    const result = await enrichFarmlands({}, { store, adapters: bundle });
+
+    expect(result.coordsUpdated).toBe(0);
+    expect(geocodeCalls).toBe(0);
+    expect(nearbyLat).toBe(36.91);
+    const after = await store.get("4375025330103790000");
+    expect(after?.coordPrecision).toBe("place");
+    expect(after?.lat).toBe(36.91);
+  });
 });

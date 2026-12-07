@@ -118,7 +118,7 @@ export class NaverPoiProvider implements PoiProviderAdapter {
       const data = await fetchJson<NaverLocalResponse>(url, { headers }, { timeoutMs: 7000, retries: 1 });
 
       const items = data.items ?? [];
-      let best: { item: NaverLocalItem; distance: number | null; similarity: number; reason: string } | null = null;
+      let best: { item: NaverLocalItem; point: { lat: number; lng: number } | null; distance: number | null; similarity: number; reason: string } | null = null;
 
       for (const item of items) {
         const name = stripTags(item.title);
@@ -141,7 +141,7 @@ export class NaverPoiProvider implements PoiProviderAdapter {
           queryHasName: Boolean(query.buildingName?.trim()),
         });
         if (decision.matched && (!best || decision.similarity > best.similarity)) {
-          best = { item, distance, similarity: decision.similarity, reason: decision.reason };
+          best = { item, point, distance, similarity: decision.similarity, reason: decision.reason };
         }
       }
 
@@ -159,6 +159,9 @@ export class NaverPoiProvider implements PoiProviderAdapter {
         address: best.item.roadAddress || best.item.address || null,
         distanceM: best.distance !== null ? Math.round(best.distance * 10) / 10 : null,
         nameSimilarity: Math.round(best.similarity * 100) / 100,
+        // NAVER API HUB(WGS84)만 좌표로 쓸 수 있다 — 옛 개발자센터 TM128은 변환 없이 쓰지 않는다.
+        lat: best.point?.lat ?? null,
+        lng: best.point?.lng ?? null,
         message: `${best.reason} · ${this.mode === "hub" ? "NAVER API HUB" : "openapi.naver.com"}`,
         checkedAt,
       };

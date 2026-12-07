@@ -1,13 +1,18 @@
 import type { Candidate, FarmlandParcel } from "./types";
+import { coordSourceText, validPoint, type MapPoint } from "./coords";
+
+export { validPoint };
+export type { MapPoint };
 
 /**
  * 현장 확인용 지도 링크 (카카오맵 위치 · 로드뷰)
  *
- * 후보에는 건물 좌표가 저장되지 않지만, 인접 농지 필지에는 팜맵 판독 좌표(lat·lng)가 있다.
+ * 후보 자체 좌표(Candidate.lat·lng)는 카카오 장소/주소 검색 결과로 저장된다(lib/coords.ts).
  * - 후보 자체 좌표가 있으면 그 지점으로 지도·로드뷰를 연다.
  * - 없으면 주소(지번)로 카카오맵 검색을 연다.
  * - 로드뷰는 좌표가 있어야 바로 열 수 있으므로, 후보 좌표가 없을 때는 "경계에 맞닿은 가장 가까운 인접 필지"
  *   좌표를 쓴다. 실제 불법 주차·성토를 눈으로 확인하려는 지점과 사실상 같고, 어느 지점인지 화면에 표기한다.
+ *   (`roadviewSource`·`roadviewBasis`로 “후보 지점 좌표”와 “최근접 인접 필지 좌표”를 구분한다)
  *
  * 링크 형식은 카카오맵 공식 링크 규격을 쓴다(키·결제 불필요):
  *   https://map.kakao.com/link/search/{검색어}
@@ -16,11 +21,6 @@ import type { Candidate, FarmlandParcel } from "./types";
  */
 
 const KAKAO_LINK_BASE = "https://map.kakao.com/link";
-
-export interface MapPoint {
-  lat: number;
-  lng: number;
-}
 
 export interface MapTarget {
   /** 지도에 표시할 이름 (선택) */
@@ -32,17 +32,6 @@ export interface MapTarget {
   jibun?: string | null;
   lat?: number | null;
   lng?: number | null;
-}
-
-/** 좌표가 실제로 쓸 수 있는 값인지 (NaN·null·0,0 제외) */
-export function validPoint(lat?: number | null, lng?: number | null): MapPoint | null {
-  if (lat === null || lat === undefined || lng === null || lng === undefined) return null;
-  const la = Number(lat);
-  const ln = Number(lng);
-  if (!Number.isFinite(la) || !Number.isFinite(ln)) return null;
-  if (la < -90 || la > 90 || ln < -180 || ln > 180) return null;
-  if (Math.abs(la) < 1e-6 && Math.abs(ln) < 1e-6) return null;
-  return { lat: la, lng: ln };
 }
 
 function roundCoord(value: number): string {
@@ -93,6 +82,12 @@ export interface MapLinks {
   roadviewPoint: MapPoint | null;
   /** 로드뷰 지점이 후보 자체인지, 가장 가까운 인접 필지인지 */
   roadviewSource: "candidate" | "nearestFarmland" | null;
+  /** 로드뷰가 기준한 지점 설명 — “후보 지점 좌표 (카카오 장소 검색)” / “최근접 인접 필지 좌표 (용몽리 106-2 · 0m)” */
+  roadviewBasis: string | null;
+  /** 로드뷰 대체 지점으로 쓴 인접 필지 (후보 좌표가 없을 때만) */
+  roadviewParcel: { legalDongName: string; jibun: string; distanceM: number } | null;
+  /** 지도 링크가 기준한 지점 설명 — 후보 좌표 또는 “주소 검색” */
+  mapBasis: string;
 }
 
 type CandidateCoords = Pick<Candidate, "farmlands"> & {
@@ -102,6 +97,8 @@ type CandidateCoords = Pick<Candidate, "farmlands"> & {
   legalDongName?: string | null;
   lat?: number | null;
   lng?: number | null;
+  coordSource?: Candidate["coordSource"];
+  coordPrecision?: Candidate["coordPrecision"];
   buildingName?: string | null;
 };
 
@@ -137,12 +134,29 @@ export function candidateMapLinks(
       ? kakaoMapSearchUrl(query)
       : null;
 
+  const ownBasis = `후보 지점 좌표 (${coordSourceText(candidate.coordSource ?? "kakao", candidate.coordPrecision)})`;
+  const nearestBasis = nearest
+    ? `최근접 인접 필지 좌표 (${[nearest.parcel.legalDongName, nearest.parcel.jibun]
+        .map((part) => (part ?? "").trim())
+        .filter(Boolean)
+        .join(" ")} · ${nearest.parcel.distanceM}m)`
+    : null;
+
   return {
     query,
     mapUrl,
     roadviewUrl: point ? kakaoRoadviewUrl(point) : null,
     roadviewPoint: point,
     roadviewSource: own ? "candidate" : nearest ? "nearestFarmland" : null,
+    roadviewBasis: own ? ownBasis : nearestBasis,
+    roadviewParcel: nearest
+      ? {
+          legalDongName: nearest.parcel.legalDongName,
+          jibun: nearest.parcel.jibun,
+          distanceM: nearest.parcel.distanceM,
+        }
+      : null,
+    mapBasis: own ? ownBasis : query ? "주소 검색" : "-",
   };
 }
 

@@ -3,6 +3,7 @@ import { DATA_STATUS_LABEL, GRADE_LABEL } from "../constants";
 import { formatDateTime, floorTextOf } from "../format";
 import { resolveDisplayName } from "../display-name";
 import { candidateMapLinks, parcelMapLinks, type MapLinks } from "../map-links";
+import { candidateCoordinate, coordPointText, coordSourceText } from "../coords";
 import { siteAnalysisOf } from "../site-analysis";
 import {
   PRIORITY_GROUP_LABEL,
@@ -118,8 +119,16 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
       lines.push(`- 상호: ${display.name} (인허가) / 지도 장소명: ${display.poiName}`);
     }
     lines.push(`- 주소: ${candidate.address || `${candidate.sigunguName} ${candidate.legalDongName} ${candidate.jibun}`}`);
-    lines.push(`- 카카오맵: ${mapLinkMd(links)}${links.roadviewSource === "nearestFarmland" ? " (로드뷰는 경계에 붙은 가장 가까운 인접 필지 좌표)" : ""}`);
+    lines.push(`- 카카오맵: ${mapLinkMd(links)}${links.roadviewBasis ? ` (로드뷰 기준: ${links.roadviewBasis})` : ""}`);
     lines.push(`- PNU: ${candidate.pnu ?? "확인 필요"}`);
+    const coordinate = candidateCoordinate(candidate);
+    lines.push(
+      `- 좌표: ${
+        coordinate
+          ? `${coordPointText(coordinate)} · ${coordSourceText(coordinate.coordSource, coordinate.coordPrecision)}`
+          : "저장된 좌표 없음 (지도는 주소 검색, 로드뷰는 최근접 인접 필지 좌표)"
+      }`,
+    );
     lines.push(`- 용도: ${candidate.mainUseName}${candidate.detailUseName ? ` / ${candidate.detailUseName}` : ""}`);
     lines.push(`- 인허가: ${candidate.permitType} ${candidate.permitDate}`);
     const floors = floorTextOf(candidate.floorCount);

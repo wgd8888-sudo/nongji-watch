@@ -7,6 +7,7 @@ import { mapWithConcurrency } from "./async";
 import { DEFAULT_RADIUS_M } from "./constants";
 import { ensurePnu } from "./pnu";
 import { compareCandidatePriority } from "./priority";
+import { validPoint, type MapPoint } from "./coords";
 import type { Candidate, LandSourceKind } from "./types";
 
 /**
@@ -55,6 +56,12 @@ export interface EnrichResult {
   failures: number;
   remaining: number;
   total: number;
+  /** 이번 호출에서 후보 자체 좌표를 새로 저장한 건수 (카카오 주소 검색) */
+  coordsUpdated: number;
+  /** 좌표가 없어 지오코딩하지 못한 건수 */
+  coordsMissing: number;
+  /** 아직 좌표가 없는 후보 수 (다시 호출하면 이어서 채운다) */
+  coordsRemaining: number;
   durationMs: number;
   messages: string[];
   items: EnrichItemResult[];
@@ -107,15 +114,57 @@ export async function enrichFarmlands(
   const messages: string[] = [];
 
   const all = await store.list();
-  const pendingAll = all
-    .filter((candidate) => needsFarmland(candidate, source))
-    .filter(
-      (candidate) =>
-        !options.regionCodes || options.regionCodes.length === 0 || options.regionCodes.includes(candidate.sigunguCode),
-    );
+  const inScope = all.filter(
+    (candidate) =>
+      !options.regionCodes || options.regionCodes.length === 0 || options.regionCodes.includes(candidate.sigunguCode),
+  );
+  const pendingAll = inScope.filter((candidate) => needsFarmland(candidate, source));
   // 현장 확인 우선순위가 높은 후보부터 채운다(검증+차량유입 높은 업종 우선).
   pendingAll.sort(compareCandidatePriority);
   const targets = pendingAll.slice(0, options.limit ?? 200);
+
+  // ── 후보 자체 좌표 보강 ──────────────────────────────────
+  // 옛 문서(좌표 저장 전 수집분)는 지번 주소를 카카오 주소 검색(무료)으로 지오코딩해 좌표를 저장한다.
+  // 그러면 지도 링크가 주소 검색 대신 후보 지점으로 열리고, 로드뷰도 인접 필지 대신 후보 지점을 쓴다.
+  // 점수·인접 필지는 건드리지 않는다(좌표만 더하는 갱신).
+  const coordTargets = inScope
+    .filter((candidate) => validPoint(candidate.lat, candidate.lng) === null && candidate.address?.trim())
+    .slice(0, 120);
+  const coordPoints = new Map<string, MapPoint>();
+  const coordUpdates: Candidate[] = [];
+  let coordsMissing = 0;
+  // 인접 농지 조회 시간을 남겨 둔다.
+  const coordDeadline = deadline - Math.min(20000, Math.round(budgetMs / 2));
+
+  await mapWithConcurrency(coordTargets, 6, async (candidate) => {
+    if (Date.now() >= coordDeadline) return;
+    try {
+      const point = await adapters.parcels.geocode(candidate.address);
+      if (!point) {
+        coordsMissing += 1;
+        return;
+      }
+      coordPoints.set(candidate.id, point);
+      coordUpdates.push({
+        ...candidate,
+        lat: point.lat,
+        lng: point.lng,
+        coordSource: "kakao",
+        coordPrecision: "address",
+        lastSeenAt: nowFn().toISOString(),
+      });
+    } catch {
+      coordsMissing += 1;
+    }
+  });
+
+  if (coordUpdates.length > 0) {
+    await store.upsert(coordUpdates, { incrementSeen: false });
+  }
+  const coordsUpdated = coordUpdates.length;
+  const coordsRemaining = inScope.filter((candidate) =>
+    validPoint(candidate.lat, candidate.lng) === null && !coordPoints.has(candidate.id) && candidate.address?.trim(),
+  ).length;
 
   const updated: Candidate[] = [];
   const items: EnrichItemResult[] = [];
@@ -129,6 +178,22 @@ export async function enrichFarmlands(
       legalDongCode: candidate.legalDongCode,
       jibun: candidate.jibun,
     });
+    // 후보 자체 좌표가 있으면 그 지점으로 반경 조회(어댑터 재지오코딩 생략), 없으면 이번에 얻은 좌표를 넘긴다.
+    const stored = validPoint(candidate.lat, candidate.lng);
+    const known = stored ?? coordPoints.get(candidate.id) ?? null;
+    let coordinate: { lat: number; lng: number; coordSource: "kakao"; coordPrecision: "address" } | null = null;
+    if (!known && candidate.address?.trim()) {
+      try {
+        const point = await adapters.parcels.geocode(candidate.address);
+        if (point) {
+          coordinate = { ...point, coordSource: "kakao", coordPrecision: "address" };
+          coordPoints.set(candidate.id, point);
+        }
+      } catch {
+        // 좌표 없이 어댑터가 지번으로 다시 시도한다.
+      }
+    }
+    const point = known ?? (coordinate ? { lat: coordinate.lat, lng: coordinate.lng } : null);
     try {
       const result = await adapters.parcels.findNearby({
         pnu,
@@ -136,9 +201,8 @@ export async function enrichFarmlands(
         jibun: candidate.jibun,
         legalDongCode: candidate.legalDongCode,
         legalDongName: candidate.legalDongName,
-        // 후보 문서에는 좌표를 저장하지 않는다 — 어댑터가 지번 주소로 지오코딩한다.
-        lat: null,
-        lng: null,
+        lat: point?.lat ?? null,
+        lng: point?.lng ?? null,
         radiusM,
       });
 
@@ -160,6 +224,10 @@ export async function enrichFarmlands(
         score,
         landStatus: result.status,
         landSource: source ?? undefined,
+        // 좌표를 이번에 얻었으면 저장하고, 이미 있으면 그대로 둔다(위 `coordUpdates`에서 채운 값 포함).
+        ...(coordinate
+          ? { lat: coordinate.lat, lng: coordinate.lng, coordSource: coordinate.coordSource, coordPrecision: coordinate.coordPrecision }
+          : {}),
         lastSeenAt: nowFn().toISOString(),
       };
       updated.push(next);
@@ -194,6 +262,13 @@ export async function enrichFarmlands(
       ` (인접 농지 있음 ${withFarmland}건 · 필지 ${parcels}개` +
       `${failures > 0 ? ` · 실패 ${failures}건` : ""}${remaining > 0 ? ` · 남음 ${remaining}건` : ""})`,
   );
+  if (coordsUpdated > 0 || coordsMissing > 0) {
+    messages.push(
+      `후보 자체 좌표 — ${coordsUpdated}건 저장(카카오 주소 검색)` +
+        `${coordsMissing > 0 ? ` · 지오코딩 실패 ${coordsMissing}건` : ""}` +
+        `${coordsRemaining > 0 ? ` · 남음 ${coordsRemaining}건` : ""}`,
+    );
+  }
   if (remaining > 0) {
     messages.push("남은 후보는 같은 요청을 한 번 더 보내면 이어서 채웁니다(시간 예산 때문).");
   }
@@ -207,6 +282,9 @@ export async function enrichFarmlands(
     failures,
     remaining,
     total: all.length,
+    coordsUpdated,
+    coordsMissing,
+    coordsRemaining,
     durationMs: Date.now() - startedMs,
     messages,
     items,

@@ -25,6 +25,13 @@ export type DataMode = "live" | "mixed" | "unconfigured" | "mock";
 /** 지도(POI) 검증 제공자 */
 export type PoiProvider = "naver" | "kakao" | "google" | "mock";
 
+/**
+ * 후보 자체 좌표의 출처
+ * - kakao: 이미 호출 중인 무료 카카오 API 결과 (장소 검색 매칭 또는 지번 주소 검색)
+ * - parcel: 연속지적도/팜맵 필지 기하에서 얻은 좌표 (현재 미사용, 확장 대비)
+ */
+export type CandidateCoordSource = "kakao" | "parcel";
+
 /** 인접 농지(필지) 소스 종류 */
 export type LandSourceKind = "vworld" | "farmmap";
 
@@ -114,6 +121,9 @@ export interface PoiProviderResult {
   nameSimilarity: number | null;
   /** 사람이 읽을 메시지 (실패 사유 등) */
   message: string | null;
+  /** 매칭된 장소의 좌표 (제공자가 주지 않거나 옛 문서면 없음) */
+  lat?: number | null;
+  lng?: number | null;
   checkedAt: string;
 }
 
@@ -178,6 +188,16 @@ export interface Candidate {
   platAreaPyeong: number;
   /** 지도 검증 상태 */
   poi: PoiSummary;
+  /**
+   * 후보 자체 좌표 (카카오 장소 검색 매칭 또는 지번 주소 지오코딩).
+   * 옛 문서에는 없다 — 없으면 지도는 주소 검색, 로드뷰는 최근접 인접 필지 좌표를 쓴다.
+   */
+  lat?: number | null;
+  lng?: number | null;
+  /** 후보 좌표 출처 */
+  coordSource?: CandidateCoordSource;
+  /** 좌표 정밀도 — place(장소 검색 매칭) / address(지번 주소 지오코딩) */
+  coordPrecision?: "place" | "address";
   /** 인접 농지 1:N */
   farmlands: FarmlandParcel[];
   /** 인접 농지 출처 — farmmap(팜맵 판독) · vworld(연속지적도). 없으면 옛 문서 */

@@ -267,4 +267,39 @@ describe("로컬 JSON 저장소 (UPSERT)", () => {
     expect(merged.firstSeenAt).toBe("2026-01-01T00:00:00.000Z");
     expect(merged.seenCount).toBe(4);
   });
+
+  it("저장된 후보 좌표를 재수집 때 잃지 않는다", () => {
+    const saved = candidate("4375025000104120003", {
+      lat: 36.910435,
+      lng: 127.516799,
+      coordSource: "kakao",
+      coordPrecision: "place",
+    });
+    const incomingWithoutCoords = candidate("4375025000104120003", { lat: null, lng: null });
+    const merged = mergeCandidate(saved, incomingWithoutCoords);
+    expect(merged.lat).toBe(36.910435);
+    expect(merged.lng).toBe(127.516799);
+    expect(merged.coordSource).toBe("kakao");
+    expect(merged.coordPrecision).toBe("place");
+
+    const incomingAddress = candidate("4375025000104120003", {
+      lat: 36.82,
+      lng: 127.44,
+      coordSource: "kakao",
+      coordPrecision: "address",
+    });
+    const downgraded = mergeCandidate(saved, incomingAddress);
+    expect(downgraded.lat).toBe(36.910435);
+    expect(downgraded.coordPrecision).toBe("place");
+
+    const incomingNewPlace = candidate("4375025000104120003", {
+      lat: 36.91,
+      lng: 127.52,
+      coordSource: "kakao",
+      coordPrecision: "place",
+    });
+    const fresher = mergeCandidate(saved, incomingNewPlace);
+    expect(fresher.lat).toBe(36.91);
+    expect(fresher.lng).toBe(127.52);
+  });
 });

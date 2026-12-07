@@ -65,10 +65,14 @@ export class GooglePoiProvider implements PoiProviderAdapter {
       );
 
       const places = data.places ?? [];
-      let best: { place: GooglePlace; distance: number | null; similarity: number; reason: string } | null = null;
+      let best: { place: GooglePlace; point: { lat: number; lng: number } | null; distance: number | null; similarity: number; reason: string } | null = null;
 
       for (const place of places) {
         const name = place.displayName?.text ?? "";
+        const point =
+          place.location?.latitude !== undefined && place.location?.longitude !== undefined
+            ? { lat: place.location.latitude, lng: place.location.longitude }
+            : null;
         const distance =
           query.lat !== null && query.lng !== null && place.location?.latitude !== undefined && place.location?.longitude !== undefined
             ? haversineMeters(
@@ -86,7 +90,7 @@ export class GooglePoiProvider implements PoiProviderAdapter {
           queryHasName: Boolean(query.buildingName?.trim()),
         });
         if (decision.matched && (!best || decision.similarity > best.similarity)) {
-          best = { place, distance, similarity: decision.similarity, reason: decision.reason };
+          best = { place, point, distance, similarity: decision.similarity, reason: decision.reason };
         }
       }
 
@@ -102,6 +106,8 @@ export class GooglePoiProvider implements PoiProviderAdapter {
         address: best.place.formattedAddress ?? null,
         distanceM: best.distance !== null ? Math.round(best.distance * 10) / 10 : null,
         nameSimilarity: Math.round(best.similarity * 100) / 100,
+        lat: best.point?.lat ?? null,
+        lng: best.point?.lng ?? null,
         message: best.reason,
         checkedAt,
       };

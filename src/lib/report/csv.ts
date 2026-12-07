@@ -2,6 +2,7 @@ import type { Candidate } from "../types";
 import { GRADE_LABEL, DATA_STATUS_LABEL, LAND_SOURCE_LABEL } from "../constants";
 import { resolveDisplayName } from "../display-name";
 import { candidateMapLinks, parcelMapLinks } from "../map-links";
+import { candidateCoordinate, coordPointText } from "../coords";
 import { VEHICLE_TIER_TEXT, priorityGroupOf, priorityReasonOf, vehicleProfileOf } from "../priority";
 import { siteAnalysisOf } from "../site-analysis";
 
@@ -42,6 +43,8 @@ export const CSV_COLUMNS = [
   "최초수집",
   "최근수집",
   "수집횟수",
+  "후보좌표",
+  "로드뷰기준",
   "카카오맵",
   "카카오로드뷰",
   "인접필지상세",
@@ -119,6 +122,8 @@ export function candidateToRow(candidate: Candidate, index: number): string[] {
     candidate.firstSeenAt.slice(0, 10),
     candidate.lastSeenAt.slice(0, 10),
     String(candidate.seenCount),
+    coordPointText(candidateCoordinate(candidate)) ?? "",
+    links.roadviewBasis ?? "",
     links.mapUrl ?? "",
     links.roadviewUrl ?? "",
     farmlandDetailCell(candidate),

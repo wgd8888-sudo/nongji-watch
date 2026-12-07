@@ -38,6 +38,9 @@ export function ReportsView() {
   const [name, setName] = useState<NameFilter>("all");
   /** 🚗 차량유입 높은 업종만 (대시보드와 같은 기준) */
   const [vehicleHighOnly, setVehicleHighOnly] = useState(false);
+  /** 대시보드에서 ‘방문 기록 있음만’으로 넘겨준 후보 ID (기록은 브라우저에만 있어 ID 목록으로 받는다) */
+  const [ids, setIds] = useState<string[]>([]);
+  const [visitOnly, setVisitOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
   const [dataMode, setDataMode] = useState<DataMode | null>(null);
@@ -78,6 +81,9 @@ export function ReportsView() {
     const nameParam = params.get("name");
     if (nameParam === "with" || nameParam === "without") setName(nameParam);
     if (params.get("vehicle") === "high") setVehicleHighOnly(true);
+    if (params.get("visit") === "recorded") setVisitOnly(true);
+    const idParams = params.getAll("id").flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean);
+    if (idParams.length > 0) setIds(idParams);
     const queryParam = params.get("q")?.trim();
     if (queryParam) setQuery(queryParam);
   }, []);
@@ -96,11 +102,12 @@ export function ReportsView() {
           if (region !== "all" && candidate.sigunguCode !== region) return false;
           if (!matchesNameFilter(candidate, name)) return false;
           if (vehicleHighOnly && vehicleProfileOf(candidate).tier !== "high") return false;
+          if (ids.length > 0 && !ids.includes(candidate.id)) return false;
           if (query.trim() && !candidateSearchText(candidate).includes(query.trim().toLowerCase())) return false;
           return true;
         }),
       ),
-    [candidates, grade, region, name, vehicleHighOnly, query],
+    [candidates, grade, region, name, vehicleHighOnly, ids, query],
   );
 
   const vehicleHighCount = useMemo(() => {
@@ -118,21 +125,24 @@ export function ReportsView() {
     if (region !== "all") params.set("region", region);
     if (name !== "all") params.set("name", name);
     if (vehicleHighOnly) params.set("vehicle", "high");
+    if (visitOnly) params.set("visit", "recorded");
+    if (ids.length > 0) for (const id of ids) params.append("id", id);
     if (query.trim()) params.set("q", query.trim());
     if (dataMode) params.set("dataMode", dataMode);
     return params.toString();
-  }, [grade, region, name, vehicleHighOnly, query, dataMode]);
+  }, [grade, region, name, vehicleHighOnly, visitOnly, ids, query, dataMode]);
 
   /** 리포트 머리말·화면에 보여 줄 현재 필터 */
   const filterLabels = useMemo(() => {
     const labels: string[] = [];
     if (vehicleHighOnly) labels.push("🚗 차량유입 높음만");
+    if (visitOnly) labels.push(`📝 방문 기록 있음만 (${ids.length}건)`);
     if (grade !== "all") labels.push(GRADE_LABEL[grade as "high" | "medium" | "low"]);
     if (region !== "all") labels.push(regions.find(([code]) => code === region)?.[1] ?? region);
     if (name !== "all") labels.push(NAME_FILTER_LABEL[name]);
     if (query.trim()) labels.push(`검색 "${query.trim()}"`);
     return labels;
-  }, [vehicleHighOnly, grade, region, name, query, regions]);
+  }, [vehicleHighOnly, visitOnly, ids, grade, region, name, query, regions]);
 
   const buildMarkdown = useCallback(async (): Promise<string> => {
     const response = await fetch(`/api/export?format=md${queryString ? `&${queryString}` : ""}`, {
@@ -376,13 +386,12 @@ export function ReportsView() {
                                 rel="noreferrer"
                                 onClick={(event) => event.stopPropagation()}
                                 className="text-[10px] font-sans text-ink-faint hover:text-emerald-300 hover:underline"
-                                title={
-                                  links.roadviewSource === "nearestFarmland"
-                                    ? "인접 필지 좌표로 카카오맵 로드뷰 열기"
-                                    : "카카오맵 로드뷰 열기"
-                                }
+                                title={links.roadviewBasis ? `${links.roadviewBasis}에서 카카오맵 로드뷰 열기` : "카카오맵 로드뷰 열기"}
                               >
                                 로드뷰
+                                <span className="text-[9px]">
+                                  {links.roadviewSource === "nearestFarmland" ? " · 인접 필지" : " · 후보 지점"}
+                                </span>
                               </a>
                             ) : null}
                           </div>

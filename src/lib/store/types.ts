@@ -2,6 +2,7 @@ import type { Candidate, DataStatus, FarmlandParcel, UpsertResult } from "../typ
 import { compareCandidatePriority } from "../priority";
 import { farmlandStatsOf } from "../farmland";
 import { scoreCandidate } from "../scoring";
+import { shouldKeepExistingCoordinate } from "../coords";
 
 export interface UpsertOptions {
   /** false 면 누적 수집 횟수(seenCount)를 늘리지 않는다 — 인접 농지만 보강하는 갱신에 사용 */
@@ -50,6 +51,13 @@ export function mergeCandidate(
     seenCount: incrementSeen ? (existing.seenCount ?? 0) + 1 : (existing.seenCount ?? 1),
     lastSeenAt: incoming.lastSeenAt,
   };
+  // 저장해 둔 후보 자체 좌표를 잃지 않는다(이번 실행에서 좌표를 못 얻었거나 주소 좌표로 내려갈 때).
+  if (shouldKeepExistingCoordinate(existing, incoming)) {
+    merged.lat = existing.lat;
+    merged.lng = existing.lng;
+    merged.coordSource = existing.coordSource;
+    merged.coordPrecision = existing.coordPrecision;
+  }
   if (!shouldPreserveFarmland(existing, incoming)) return merged;
 
   const farmlands: FarmlandParcel[] = existing.farmlands;

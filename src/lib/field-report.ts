@@ -23,7 +23,7 @@ import {
  *
  * 후보 1건을 골라 “무엇을 눈으로 확인하고 무엇을 물어볼지”를 한 장으로 만든다.
  * - 순수 함수만 두어 화면(드로어 미리보기·복사·다운로드)과 테스트가 같은 문구를 쓴다.
- * - 후보의 `lat`/`lng`가 없어도 동작한다(주소 기반 카카오맵 검색 + 인접 필지 좌표 로드뷰).
+ * - 후보 자체 좌표(Candidate.lat·lng)가 있으면 그 지점으로 지도·로드뷰를 열고, 없으면 주소 기반 카카오맵 검색 + 인접 필지 좌표 로드뷰를 쓴다.
  * - 법적 단정 없이 “확인 요청 · 의심 정황” 톤을 유지한다. 위반 여부는 현장 확인과
  *   관할 행정청의 사실관계 확인으로만 정해진다.
  */
@@ -421,11 +421,7 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
   lines.push(`- 국민신문고(민원 신청): ${EPEOPLE_URL} — 위 본문을 그대로 붙여 넣어 접수할 수 있습니다.`);
   lines.push(`- 카카오맵: ${links.mapUrl ?? "-"}`);
   if (links.roadviewUrl) {
-    lines.push(
-      `- 로드뷰: ${links.roadviewUrl}${
-        links.roadviewSource === "nearestFarmland" ? " (경계에 맞닿은 가장 가까운 인접 필지 좌표 기준)" : ""
-      }`,
-    );
+    lines.push(`- 로드뷰: ${links.roadviewUrl}${links.roadviewBasis ? ` (기준: ${links.roadviewBasis})` : ""}`);
   }
   for (const parcel of parcelLines) {
     if (parcel.mapUrl) lines.push(`- ${parcel.jibun} 지도: ${parcel.mapUrl}`);
@@ -554,8 +550,12 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
       `건폐율 ${site.coveragePercent}% · ${site.levelLabel} — ${site.parkingNote}`,
     );
   }
-  if (links.roadviewSource === "nearestFarmland") {
-    notes.push("로드뷰는 후보 필지 경계에 맞닿은 가장 가까운 인접 필지 좌표에서 열립니다(건물 좌표 미저장).");
+  if (links.roadviewUrl) {
+    notes.push(
+      links.roadviewSource === "candidate"
+        ? `로드뷰는 후보 지점 좌표(${links.roadviewBasis ?? "저장 좌표"})를 기준으로 엽니다.`
+        : "로드뷰는 후보 자체 좌표가 없어 경계에 맞닿은 가장 가까운 인접 필지 좌표를 기준으로 엽니다(후보 지점 좌표 미저장).",
+    );
   }
   if (candidate.landStatus && candidate.landStatus !== "verified") {
     notes.push(`인접 농지 조회 상태: ${DATA_STATUS_LABEL[candidate.landStatus]} (가짜 필지 없음)`);
@@ -607,6 +607,7 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
   lines.push(`| PNU | ${cell(candidate.pnu ?? "확인 필요")} |`);
   lines.push(`| 인접 농지 | ${cell(farmlandSummaryOf(candidate))} |`);
   lines.push(`| 지도 | ${links.mapUrl ? `[카카오맵](${links.mapUrl})` : "-"}${links.roadviewUrl ? ` · [로드뷰](${links.roadviewUrl})` : ""} |`);
+  if (links.roadviewBasis) lines.push(`| 로드뷰 기준 | ${cell(links.roadviewBasis)} |`);
   lines.push("");
 
   lines.push("**데이터에서 확인된 참고 사항**");

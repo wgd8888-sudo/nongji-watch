@@ -169,6 +169,16 @@ describe("CSV 내보내기", () => {
     const noLand = candidateToRow(candidate({ farmlands: [] }), 0);
     expect(noLand[CSV_COLUMNS.indexOf("카카오로드뷰")]).toBe("");
     expect(noLand[CSV_COLUMNS.indexOf("인접필지상세")]).toBe("");
+    // 좌표가 없으면 후보좌표는 빈칸, 로드뷰기준은 빈칸
+    expect(row[CSV_COLUMNS.indexOf("후보좌표")]).toBe("");
+    expect(row[CSV_COLUMNS.indexOf("로드뷰기준")]).toBe("최근접 인접 필지 좌표 (성석리 413 · 12.5m)");
+
+    const withCoord = candidateToRow(
+      candidate({ lat: 36.91, lng: 127.51, coordSource: "kakao", coordPrecision: "place" }),
+      0,
+    );
+    expect(withCoord[CSV_COLUMNS.indexOf("후보좌표")]).toBe("36.91, 127.51");
+    expect(withCoord[CSV_COLUMNS.indexOf("로드뷰기준")]).toBe("후보 지점 좌표 (카카오 장소 검색)");
   });
 });
 
@@ -215,11 +225,27 @@ describe("Markdown 리포트", () => {
       `[지도](https://map.kakao.com/link/search/${encodeURIComponent("충청북도 진천군 성석리 412-3")})`,
     );
     expect(md).toContain("- 카카오맵: [지도](https://map.kakao.com/link/search/");
-    expect(md).toContain("(로드뷰는 경계에 붙은 가장 가까운 인접 필지 좌표)");
+    expect(md).toContain("(로드뷰 기준: 최근접 인접 필지 좌표 (성석리 413 · 12.5m))");
     expect(md).toContain(
       "| 4375025000104130001 | 성석리 | 413 | 전 | 980.5 | 12.5 | [지도](https://map.kakao.com/link/map/",
     );
     expect(md).toContain("**인접 농지 (1:N · 1필지 · 합계 980.5㎡)**");
+  });
+
+  it("후보 자체 좌표와 로드뷰 기준 지점을 구분해 적는다", () => {
+    const withoutCoord = buildMarkdownReport([candidate()], { dataMode: "live" });
+    expect(withoutCoord).toContain(
+      "- 좌표: 저장된 좌표 없음 (지도는 주소 검색, 로드뷰는 최근접 인접 필지 좌표)",
+    );
+    expect(withoutCoord).toContain("최근접 인접 필지 좌표 (성석리 413 · 12.5m)");
+
+    const withCoord = buildMarkdownReport(
+      [candidate({ lat: 36.91, lng: 127.51, coordSource: "kakao", coordPrecision: "place" })],
+      { dataMode: "live" },
+    );
+    expect(withCoord).toContain("- 좌표: 36.91, 127.51 · 카카오 장소 검색");
+    expect(withCoord).toContain("(로드뷰 기준: 후보 지점 좌표 (카카오 장소 검색))");
+    expect(withCoord).not.toContain("최근접 인접 필지 좌표");
   });
 
   it("목업 데이터면 경고 문구를 넣는다", () => {

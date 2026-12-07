@@ -147,6 +147,24 @@ describe("후보 지도 링크", () => {
     expect(links.roadviewUrl).toBe("https://map.kakao.com/link/roadview/36.9,127.5");
   });
 
+  it("로드뷰 기준 지점을 ‘후보 지점 좌표’와 ‘최근접 인접 필지 좌표’로 구분해 적는다", () => {
+    const own = candidateMapLinks(candidate({ lat: 36.9, lng: 127.5, coordSource: "kakao", coordPrecision: "place" }));
+    expect(own.roadviewBasis).toBe("후보 지점 좌표 (카카오 장소 검색)");
+    expect(own.mapBasis).toBe("후보 지점 좌표 (카카오 장소 검색)");
+    expect(own.roadviewParcel).toBeNull();
+
+    const addressOnly = candidateMapLinks(
+      candidate({ lat: 36.9, lng: 127.5, coordSource: "kakao", coordPrecision: "address" }),
+    );
+    expect(addressOnly.roadviewBasis).toBe("후보 지점 좌표 (카카오 주소 검색)");
+
+    const nearest = candidateMapLinks(candidate());
+    expect(nearest.roadviewSource).toBe("nearestFarmland");
+    expect(nearest.roadviewBasis).toBe("최근접 인접 필지 좌표 (용몽리 106-3 · 0m)");
+    expect(nearest.roadviewParcel).toEqual({ legalDongName: "용몽리", jibun: "106-3", distanceM: 0 });
+    expect(nearest.mapBasis).toBe("주소 검색");
+  });
+
   it("좌표도 필지도 없으면 로드뷰 링크를 만들지 않는다", () => {
     const links = candidateMapLinks(candidate({ farmlands: [] }));
     expect(links.roadviewUrl).toBeNull();
