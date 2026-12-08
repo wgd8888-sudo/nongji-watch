@@ -10,8 +10,9 @@ import {
   notifyFieldNotesChanged,
   parseFieldNotesBackup,
   readFieldNotes,
-  writeFieldNotes,
+  writeFieldNotesDetailed,
 } from "@/lib/field-notes";
+import { photoStorageErrorText } from "@/lib/field-photos";
 
 type Status = { kind: "ok" | "error"; text: string } | null;
 
@@ -96,8 +97,12 @@ export function FieldNotesBackup({ compact = false }: { compact?: boolean }) {
       if (!ok) return;
     }
     const { notes, stats } = mergeFieldNotes(existing, parsed.notes);
-    if (!writeFieldNotes(notes)) {
-      setStatus({ kind: "error", text: "브라우저 저장 공간에 쓸 수 없습니다(프라이빗 모드·용량 확인)." });
+    const saved = writeFieldNotesDetailed(notes);
+    if (!saved.ok) {
+      setStatus({
+        kind: "error",
+        text: `${photoStorageErrorText(saved.reason ?? "unknown")} (기존 기록은 그대로 남아 있습니다.)`,
+      });
       return;
     }
     setCount(countFieldNotes(notes));

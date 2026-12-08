@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { Candidate } from "@/lib/types";
 import { GradeBadge, Progress, SectionLabel, StatusBadge, VehicleBadge } from "./ui";
@@ -14,18 +14,29 @@ import { siteAnalysisOf } from "@/lib/site-analysis";
 import { regionContactNote } from "@/lib/region-contacts";
 import { FieldPrintSheet } from "./FieldPrintSheet";
 import {
+  FIELD_PHOTO_MAX,
+  addFieldPhoto,
+  compressImageFile,
+  fieldPhotoCountText,
+  newPhotoId,
+  photoStorageErrorText,
+  removeFieldPhoto,
+  type FieldPhoto,
+} from "@/lib/field-photos";
+import {
   FIELD_NOTES_EVENT,
   applyFieldNoteToMarkdown,
   emptyFieldNote,
   fieldNoteSummary,
   fieldNoteUpdatedText,
+  fieldPhotosOf,
   getFieldNote,
   kstDateString,
   patchFieldNote,
   readFieldNotes,
   setFieldNote,
   toggleFieldNoteCheck,
-  writeFieldNotes,
+  writeFieldNotesDetailed,
   type FieldNote,
   type FieldNotes,
 } from "@/lib/field-notes";
@@ -35,7 +46,11 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
   /** 후보 ID별 현장 방문 기록 (체크·방문일·주차·메모) — 브라우저 localStorage에 자동 저장 */
   const [notes, setNotes] = useState<FieldNotes>({});
   const [notesReady, setNotesReady] = useState(false);
-  const [storageBlocked, setStorageBlocked] = useState(false);
+  const [storageNotice, setStorageNotice] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [previewPhoto, setPreviewPhoto] = useState<FieldPhoto | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
   const [showDraft, setShowDraft] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
 
@@ -52,21 +67,27 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
     return () => window.removeEventListener(FIELD_NOTES_EVENT, handler);
   }, []);
 
-  // 바뀐 기록을 즉시 저장한다 (서버 왕복·과금 없음)
+  // 바뀐 기록을 즉시 저장한다 (서버 왕복·과금 없음). 용량 초과면 사진을 저장하지 못한 이유를 보여 준다.
   useEffect(() => {
     if (!notesReady) return;
-    setStorageBlocked(!writeFieldNotes(notes));
+    const result = writeFieldNotesDetailed(notes);
+    setStorageNotice(result.ok ? null : photoStorageErrorText(result.reason ?? "unknown"));
   }, [notes, notesReady]);
 
   useEffect(() => {
     setShowDraft(false);
     setCopyState("idle");
+    setPhotoError(null);
+    setPreviewPhoto(null);
   }, [candidate?.id]);
 
   useEffect(() => {
     if (!candidate) return;
     const handler = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape") return;
+      // 사진 크게 보기 가 열려 있으면 그것만 닫는다.
+      if (previewPhoto) setPreviewPhoto(null);
+      else onClose();
     };
     document.addEventListener("keydown", handler);
     document.body.style.overflow = "hidden";
@@ -77,7 +98,7 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
       document.body.style.overflow = "";
       document.body.classList.remove("nongji-print-field");
     };
-  }, [candidate, onClose]);
+  }, [candidate, onClose, previewPhoto]);
 
   if (!candidate) return null;
 
@@ -90,6 +111,7 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
   const fieldReport = buildFieldReport(candidate);
   const site = siteAnalysisOf(candidate);
   const note = getFieldNote(notes, candidate.id);
+  const photos = fieldPhotosOf(note);
   const checkTotal = fieldReport.checklist.length;
   const noteSummary = fieldNoteSummary(note, checkTotal);
   const noteSavedAt = fieldNoteUpdatedText(note);
@@ -102,9 +124,65 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
 
   const resetNote = () => {
     const confirmed =
-      typeof window === "undefined" || window.confirm("이 후보의 체크·방문 기록을 지울까요? (다른 후보 기록은 그대로)");
+      typeof window === "undefined" || window.confirm("이 후보의 체크·방문 기록과 사진을 지울까요? (다른 후보 기록은 그대로)");
     if (!confirmed) return;
+    setPreviewPhoto(null);
+    setPhotoError(null);
     setNotes((prev) => setFieldNote(prev, candidate.id, emptyFieldNote()));
+  };
+
+  /**
+   * 고른 사진들을 압축해 방문 기록에 붙인다.
+   * 저장(직렬화)에 성공한 경우에만 화면 상태를 바꾸므로, 저장 공간이 가득 차면 사진만 빠지고 기존 기록은 그대로다.
+   */
+  const attachPhotos = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setPhotoError(null);
+    setPhotoBusy(true);
+    let working = notes;
+    let added = 0;
+    let failure: string | null = null;
+    try {
+      for (const file of Array.from(files)) {
+        const current = getFieldNote(working, candidate.id);
+        if (fieldPhotosOf(current).length >= FIELD_PHOTO_MAX) {
+          failure = `사진은 후보당 최대 ${FIELD_PHOTO_MAX}장까지 첨부할 수 있습니다.`;
+          break;
+        }
+        const compressed = await compressImageFile(file, { id: newPhotoId() });
+        if (!compressed.ok) {
+          failure = failure ?? compressed.error;
+          continue;
+        }
+        const merged = addFieldPhoto(fieldPhotosOf(current), compressed.photo);
+        if (merged.error) {
+          failure = failure ?? merged.error;
+          continue;
+        }
+        const nextNotes = setFieldNote(working, candidate.id, patchFieldNote(current, { photos: merged.photos }));
+        const saved = writeFieldNotesDetailed(nextNotes);
+        if (!saved.ok) {
+          const reason = saved.reason ?? "unknown";
+          failure = failure ?? photoStorageErrorText(reason);
+          // 용량 초과면 다음 사진도 같은 이유로 실패하므로 즉시 멈춘다(기존 기록은 저장소에 그대로).
+          if (reason === "quota") break;
+          continue;
+        }
+        working = nextNotes;
+        added += 1;
+      }
+    } finally {
+      setPhotoBusy(false);
+    }
+    setNotes(working);
+    if (added > 0) setStorageNotice(null);
+    setPhotoError(failure);
+  };
+
+  const removePhoto = (photoId: string) => {
+    setPreviewPhoto(null);
+    setPhotoError(null);
+    updateNote((current) => patchFieldNote(current, { photos: removeFieldPhoto(fieldPhotosOf(current), photoId) }));
   };
 
   const reportMarkdown = () => applyFieldNoteToMarkdown(fieldReport.markdown, fieldReport.checklist, note);
@@ -506,8 +584,8 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
             <div className="panel-soft mt-3 space-y-2.5 px-3.5 py-3 text-[12px]">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium text-ink">현장 방문 기록</span>
-                <span className="text-[10.5px] text-ink-faint">
-                  {storageBlocked ? "저장 차단됨 — 브라우저 저장 공간을 확인" : "이 브라우저에 자동 저장"}
+                <span className={`text-[10.5px] ${storageNotice ? "text-rose-300" : "text-ink-faint"}`}>
+                  {storageNotice ?? "이 브라우저에 자동 저장"}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -562,6 +640,73 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                   }
                   className="min-h-[64px] flex-1 rounded-md border border-line bg-canvas px-2 py-1.5 text-[12px] leading-relaxed text-ink"
                 />
+              </div>
+
+              <div className="border-t border-line-soft pt-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-ink-dim">현장 사진</span>
+                  <div className="flex items-center gap-2">
+                    <span className="mono text-[10.5px] text-ink-faint">{fieldPhotoCountText(photos)}</span>
+                    <button
+                      type="button"
+                      onClick={() => photoInputRef.current?.click()}
+                      disabled={photoBusy || !notesReady || photos.length >= FIELD_PHOTO_MAX}
+                      className="rounded-md border border-line px-2 py-1 text-[11px] text-ink-dim hover:bg-white/5 hover:text-ink disabled:opacity-40"
+                      title="현장에서 찍은 사진을 첨부합니다 (여러 장 선택 가능, 긴 변 960px·JPEG로 줄여 저장)"
+                    >
+                      {photoBusy ? "사진 처리 중…" : "📷 사진 추가"}
+                    </button>
+                  </div>
+                </div>
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(event) => {
+                    const files = event.target.files;
+                    event.target.value = "";
+                    void attachPhotos(files);
+                  }}
+                />
+                {photos.length === 0 ? (
+                  <p className="mt-1.5 text-[10.5px] leading-relaxed text-ink-faint">
+                    사진을 붙이면 방문 기록으로 인정되고, 인쇄/PDF·백업에 함께 들어갑니다. 최대{" "}
+                    {FIELD_PHOTO_MAX}장·이 브라우저에만 저장됩니다.
+                  </p>
+                ) : (
+                  <ul className="mt-2 grid grid-cols-4 gap-1.5">
+                    {photos.map((photo, index) => (
+                      <li key={photo.id} className="group relative">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewPhoto(photo)}
+                          className="block aspect-square w-full overflow-hidden rounded-md border border-line-soft bg-canvas"
+                          title={`${photo.name} — 크게 보기`}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={photo.dataUrl}
+                            alt={`현장 사진 ${index + 1} — ${photo.name}`}
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removePhoto(photo.id)}
+                          aria-label={`사진 ${index + 1} 삭제`}
+                          className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full border border-line bg-panel text-[10px] leading-none text-ink-dim hover:bg-rose-500/20 hover:text-rose-200"
+                        >
+                          ×
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {photoError ? (
+                  <p className="mt-1.5 text-[10.5px] leading-relaxed text-rose-300">{photoError}</p>
+                ) : null}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
                 <span className="mono text-[10.5px] leading-relaxed text-ink-faint">
@@ -741,6 +886,41 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
           </div>
         </div>
       </aside>
+      {previewPhoto ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`현장 사진 크게 보기 — ${previewPhoto.name}`}
+          className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-3 bg-black/85 p-4"
+          onClick={() => setPreviewPhoto(null)}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={previewPhoto.dataUrl}
+            alt={previewPhoto.name}
+            className="max-h-[78vh] max-w-full rounded-lg object-contain"
+            onClick={(event) => event.stopPropagation()}
+          />
+          <div className="flex items-center gap-3 text-[11.5px] text-ink-dim" onClick={(event) => event.stopPropagation()}>
+            <span className="max-w-[70vw] truncate">{previewPhoto.name}</span>
+            {previewPhoto.takenAt ? <span className="text-ink-faint">{formatDateTime(previewPhoto.takenAt)}</span> : null}
+            <button
+              type="button"
+              onClick={() => removePhoto(previewPhoto.id)}
+              className="rounded-md border border-line px-2 py-1 text-ink-faint hover:bg-white/5 hover:text-rose-300"
+            >
+              이 사진 삭제
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreviewPhoto(null)}
+              className="rounded-md border border-line px-2 py-1 text-ink-dim hover:bg-white/5 hover:text-ink"
+            >
+              닫기
+            </button>
+          </div>
+        </div>
+      ) : null}
       <FieldPrintSheet candidate={candidate} report={fieldReport} note={note} />
     </div>
   );

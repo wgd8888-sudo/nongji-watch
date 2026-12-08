@@ -29,8 +29,11 @@ import {
   visitedCandidateIds,
   visitRecordMarkdown,
   writeFieldNotes,
+  writeFieldNotesDetailed,
+  fieldPhotosOf,
   type FieldNoteStorage,
 } from "../field-notes";
+import { FIELD_PHOTO_MAX, type FieldPhoto } from "../field-photos";
 import { buildFieldReport, FIELD_CHECK_ITEMS_COUNT, fieldChecklist } from "../field-report";
 import type { Candidate } from "../types";
 
@@ -438,5 +441,138 @@ describe("현장 방문 기록 — 방문 기록 필터", () => {
     expect(matchesVisitFilter(notes, "cand-checked", "recorded")).toBe(false);
     expect(matchesVisitFilter(notes, "cand-unknown", "recorded")).toBe(false);
     expect(matchesVisitFilter(notes, null, "recorded")).toBe(false);
+  });
+});
+
+describe("현장 방문 기록 — 현장 사진 첨부", () => {
+  /** 1×1 투명 PNG (실제 파일 base64) */
+  const PNG_1PX =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const jpegUrl = (id: number) => `data:image/jpeg;base64,/9j/${`A`.repeat(16)}${id % 10}AAA`;
+  const pngUrl = `data:image/png;base64,${PNG_1PX}`;
+  const photo = (id: string, overrides: Partial<FieldPhoto> = {}): FieldPhoto => ({
+    id,
+    name: `${id}.jpg`,
+    dataUrl: pngUrl,
+    ...overrides,
+  });
+
+  it("사진을 넣지 않으면 빈 배열이고, 잘못된 사진은 버린다", () => {
+    expect(normalizeFieldNote({ memo: "메모" }).photos).toEqual([]);
+    expect(emptyFieldNote().photos).toEqual([]);
+    const note = normalizeFieldNote({
+      memo: "메모",
+      photos: [
+        photo("ok"),
+        { id: "broken", name: "b.jpg", dataUrl: "data:image/jpeg;base64,!!!" },
+        { id: "x", name: "c.jpg", dataUrl: "data:text/html;base64,PGI+" },
+        "사진",
+        null,
+      ],
+    });
+    expect(fieldPhotosOf(note).map((item) => item.id)).toEqual(["ok"]);
+    expect(fieldPhotosOf(null)).toEqual([]);
+    expect(fieldPhotosOf({})).toEqual([]);
+  });
+
+  it("사진만 있어도 빈 기록이 아니고 방문 기록으로 인정된다", () => {
+    const photoOnly = normalizeFieldNote({ photos: [photo("a")] });
+    expect(isFieldNoteEmpty(photoOnly)).toBe(false);
+    expect(hasVisitRecord(photoOnly)).toBe(true);
+    expect(hasVisitRecord(normalizeFieldNote({ photos: [] }))).toBe(false);
+    expect(serializeFieldNotes({ "cand-a": photoOnly })).toContain("data:image/png;base64,");
+  });
+
+  it("요약 문구에 사진 장수가 들어간다", () => {
+    const note = normalizeFieldNote({ visitDate: "2026-12-08", photos: [photo("a"), photo("b")] });
+    expect(fieldNoteSummary(note, FIELD_CHECK_ITEMS_COUNT)).toContain("사진 2장");
+    expect(fieldNoteSummary(normalizeFieldNote({ memo: "메모" }), FIELD_CHECK_ITEMS_COUNT)).not.toContain("사진");
+  });
+
+  it("직렬화 → 파싱 왕복에서 사진이 보존되고 중복 id 는 하나만 남는다", () => {
+    const notes = {
+      "cand-a": normalizeFieldNote({
+        photos: [photo("a"), photo("a", { name: "중복.jpg" }), photo("b", { dataUrl: jpegUrl(2) })],
+        updatedAt: "2026-12-08T02:00:00.000Z",
+      }),
+    };
+    const parsed = parseFieldNotes(serializeFieldNotes(notes));
+    expect(parsed).toEqual(notes);
+    expect(fieldPhotosOf(parsed["cand-a"])).toHaveLength(2);
+  });
+
+  it("백업 JSON 에 사진이 들어가고 다시 읽힌다", () => {
+    const notes = { "cand-a": normalizeFieldNote({ photos: [photo("a")] }) };
+    const raw = buildFieldNotesBackup(notes, "2026-12-08T02:00:00.000Z");
+    expect(raw).toContain("data:image/png;base64,");
+    const result = parseFieldNotesBackup(raw);
+    expect(result.error).toBeNull();
+    expect(fieldPhotosOf(result.notes["cand-a"])[0].name).toBe("a.jpg");
+  });
+
+  it("가져오기 병합은 같은 사진 id 를 중복시키지 않고 최대 장수를 지킨다", () => {
+    const base = {
+      "cand-a": normalizeFieldNote({
+        photos: [photo("a"), photo("b")],
+        updatedAt: "2026-12-08T02:00:00.000Z",
+      }),
+    };
+    const incoming = {
+      "cand-a": normalizeFieldNote({
+        photos: [photo("b"), photo("c"), photo("d"), photo("e")],
+        updatedAt: "2026-12-08T02:00:00.000Z",
+      }),
+    };
+    const { notes, stats } = mergeFieldNotes(base, incoming, "2026-12-08T03:00:00.000Z");
+    const merged = fieldPhotosOf(notes["cand-a"]);
+    expect(stats.merged).toBe(1);
+    expect(merged.map((item) => item.id)).toEqual(["a", "b", "c", "d"]);
+    expect(merged.length).toBe(FIELD_PHOTO_MAX);
+  });
+
+  it("저장 공간이 가득 차면 이유를 돌려주고 기존 기록을 날리지 않는다", () => {
+    const oldRaw = serializeFieldNotes({ "cand-old": normalizeFieldNote({ memo: "기존 기록" }) });
+    const data: Record<string, string> = { [FIELD_NOTE_STORAGE_KEY]: oldRaw };
+    const storage: FieldNoteStorage = {
+      getItem(key) {
+        return key in data ? data[key] : null;
+      },
+      setItem() {
+        const error = new Error("The quota has been exceeded.");
+        error.name = "QuotaExceededError";
+        throw error;
+      },
+      removeItem(key) {
+        delete data[key];
+      },
+    };
+    const notes = { "cand-a": normalizeFieldNote({ photos: [photo("a")] }) };
+    expect(writeFieldNotesDetailed(notes, storage)).toEqual({ ok: false, reason: "quota" });
+    expect(writeFieldNotes(notes, storage)).toBe(false);
+    expect(data[FIELD_NOTE_STORAGE_KEY]).toBe(oldRaw);
+    expect(readFieldNotes(storage)["cand-old"].memo).toBe("기존 기록");
+    expect(writeFieldNotesDetailed(notes, null)).toEqual({ ok: false, reason: "unavailable" });
+
+    const brokenStorage: FieldNoteStorage = {
+      getItem() {
+        return null;
+      },
+      setItem() {
+        throw new Error("blocked");
+      },
+    };
+    expect(writeFieldNotesDetailed(notes, brokenStorage)).toEqual({ ok: false, reason: "unknown" });
+  });
+
+  it("현장 기록 Markdown 은 사진 이름만 적고 이미지 본문은 넣지 않는다", () => {
+    const note = normalizeFieldNote({
+      visitDate: "2026-12-08",
+      photos: [photo("a", { name: "앞면.jpg", takenAt: "2026-12-08T01:00:00.000Z" })],
+      updatedAt: "2026-12-08T02:00:00.000Z",
+    });
+    const markdown = visitRecordMarkdown(note, FIELD_CHECK_ITEMS_COUNT);
+    expect(markdown).toContain("- 현장 사진:");
+    expect(markdown).toContain("사진 1: 앞면.jpg");
+    expect(markdown).not.toContain("base64");
   });
 });

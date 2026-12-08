@@ -10,6 +10,12 @@
 
 import { FIELD_CHECK_ITEMS_COUNT, markChecklistInMarkdown, type FieldCheckItem } from "./field-report";
 import { formatDateTime } from "./format";
+import {
+  isQuotaExceededError,
+  normalizeFieldPhotos,
+  type FieldPhoto,
+  type FieldPhotoStorageFailure,
+} from "./field-photos";
 
 /** localStorage 키 (포맷을 바꾸면 버전을 올린다) */
 export const FIELD_NOTE_STORAGE_KEY = "nongji.field-notes.v1";
@@ -31,6 +37,8 @@ export interface FieldNote {
   parkingCount: string | null;
   /** 현장 메모 (여러 줄 허용) */
   memo: string | null;
+  /** 현장 사진 (최대 `FIELD_PHOTO_MAX`장, `data:image/...` 압축본) — 없으면 빈 배열 */
+  photos?: FieldPhoto[];
   /** 마지막 저장 시각 ISO (없으면 null) */
   updatedAt: string | null;
 }
@@ -46,7 +54,13 @@ export interface FieldNoteStorage {
 }
 
 export function emptyFieldNote(): FieldNote {
-  return { checkedKeys: [], visitDate: null, parkingCount: null, memo: null, updatedAt: null };
+  return { checkedKeys: [], visitDate: null, parkingCount: null, memo: null, photos: [], updatedAt: null };
+}
+
+/** 기록의 사진 목록 (없으면 빈 배열) */
+export function fieldPhotosOf(note: Pick<FieldNote, "photos"> | null | undefined): FieldPhoto[] {
+  if (!note || !Array.isArray(note.photos)) return [];
+  return note.photos;
 }
 
 function textOrNull(value: unknown, maxLength: number, allowNumber = false): string | null {
@@ -90,17 +104,21 @@ export function normalizeFieldNote(input: unknown): FieldNote {
     visitDate: isDateString(raw.visitDate) ? raw.visitDate.trim() : null,
     parkingCount: textOrNull(raw.parkingCount, 20, true),
     memo: textOrNull(raw.memo, FIELD_NOTE_MEMO_MAX),
+    photos: normalizeFieldPhotos(raw.photos),
     updatedAt: typeof raw.updatedAt === "string" && raw.updatedAt.trim() ? raw.updatedAt.trim() : null,
   };
 }
 
-/** 체크·방문일·주차·메모가 모두 비었는지 (빈 기록은 저장하지 않는다) */
-export function isFieldNoteEmpty(note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo">): boolean {
+/** 체크·방문일·주차·메모·사진이 모두 비었는지 (빈 기록은 저장하지 않는다) */
+export function isFieldNoteEmpty(
+  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "photos">,
+): boolean {
   return (
     note.checkedKeys.length === 0 &&
     !note.visitDate &&
     !note.parkingCount &&
-    !note.memo
+    !note.memo &&
+    fieldPhotosOf(note).length === 0
   );
 }
 
@@ -159,12 +177,13 @@ export function getFieldNote(notes: FieldNotes, candidateId: string | null | und
 export type VisitFilter = "all" | "recorded";
 
 /**
- * 실제 방문의 흔적(방문일·동시 주차·메모)이 있는 기록인가.
+ * 실제 방문의 흔적(방문일·동시 주차·메모·현장 사진)이 있는 기록인가.
  * 체크리스트만 체크한 기록은 “방문 기록”으로 보지 않는다(현장에 가지 않고도 누를 수 있으므로).
+ * 사진은 브라우저에서 고른 현장 사진이라 방문의 흔적으로 인정한다.
  */
 export function hasVisitRecord(note: FieldNote | null | undefined): boolean {
   if (!note) return false;
-  return Boolean(note.visitDate || note.parkingCount || note.memo);
+  return Boolean(note.visitDate || note.parkingCount || note.memo || fieldPhotosOf(note).length > 0);
 }
 
 /** 저장된 기록 중 방문 기록이 있는 후보 ID 목록 (정렬 고정) */
@@ -208,7 +227,7 @@ export function toggleFieldNoteCheck(note: FieldNote, key: string, now?: string)
 /** 방문일·주차 대수·메모 부분 갱신 (넘긴 항목만 바꾼다) */
 export function patchFieldNote(
   note: FieldNote,
-  patch: Partial<Pick<FieldNote, "visitDate" | "parkingCount" | "memo">>,
+  patch: Partial<Pick<FieldNote, "visitDate" | "parkingCount" | "memo" | "photos">>,
   now?: string,
 ): FieldNote {
   return normalizeFieldNote({
@@ -231,7 +250,7 @@ export function kstDateString(date: Date = new Date()): string {
 
 /** 화면·리포트에 쓰는 한 줄 요약 (`체크 7/17 · 방문 2026-12-04 · 동시 주차 5대`) */
 export function fieldNoteSummary(
-  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo">,
+  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "photos">,
   totalItems: number = FIELD_CHECK_ITEMS_COUNT,
 ): string {
   const total = Number.isFinite(totalItems) && totalItems > 0 ? totalItems : FIELD_CHECK_ITEMS_COUNT;
@@ -241,6 +260,8 @@ export function fieldNoteSummary(
     parts.push(`동시 주차 ${note.parkingCount}${/^\d+$/.test(note.parkingCount) ? "대" : ""}`);
   }
   if (note.memo) parts.push("메모 있음");
+  const photos = fieldPhotosOf(note);
+  if (photos.length > 0) parts.push(`사진 ${photos.length}장`);
   return parts.join(" · ");
 }
 
@@ -271,10 +292,11 @@ export function browserFieldNoteStorage(): FieldNoteStorage | null {
  * 체크 상태만 바뀐 경우(`- [x]`)는 체크박스가 보여 주므로, 방문일·주차·메모가 있을 때만 블록을 넣는다.
  */
 export function visitRecordMarkdown(
-  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "updatedAt">,
+  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "photos" | "updatedAt">,
   totalItems: number = FIELD_CHECK_ITEMS_COUNT,
 ): string {
-  if (!note.visitDate && !note.parkingCount && !note.memo) return "";
+  const photos = fieldPhotosOf(note);
+  if (!note.visitDate && !note.parkingCount && !note.memo && photos.length === 0) return "";
   const lines: string[] = [];
   lines.push("**현장 방문 기록**");
   lines.push("");
@@ -288,6 +310,15 @@ export function visitRecordMarkdown(
     for (const line of note.memo.split("\n")) {
       lines.push(`  - ${line.replace(/\|/g, "\\|").trim() || "(빈 줄)"}`);
     }
+  }
+  if (photos.length > 0) {
+    // 이미지 본문(data URL)은 파일을 수십 배로 키우므로 목록에는 이름·촬영 시각만 적는다.
+    lines.push("- 현장 사진:");
+    photos.forEach((photo, index) => {
+      const taken = photo.takenAt ? ` · ${formatDateTime(photo.takenAt)}` : "";
+      lines.push(`  - 사진 ${index + 1}: ${photo.name.replace(/\|/g, "\\|")}${taken}`);
+    });
+    lines.push("  - 사진 원본은 농지워치 화면의 현장 방문 기록과 인쇄/PDF에 첨부됩니다.");
   }
   if (note.updatedAt) lines.push(`- 기록 저장: ${formatDateTime(note.updatedAt)} (KST)`);
   return lines.join("\n");
@@ -303,7 +334,7 @@ const CHECKLIST_ANCHOR = "## 2. 현장 확인 체크리스트";
 export function applyFieldNoteToMarkdown(
   markdown: string,
   items: FieldCheckItem[],
-  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "updatedAt">,
+  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "photos" | "updatedAt">,
 ): string {
   let output = markChecklistInMarkdown(markdown, items, note.checkedKeys);
   const block = visitRecordMarkdown(note, items.length);
@@ -450,6 +481,8 @@ function mergeNoteFields(base: FieldNote, incoming: FieldNote, now?: string): Fi
     visitDate: base.visitDate ?? incoming.visitDate,
     parkingCount: base.parkingCount ?? incoming.parkingCount,
     memo: base.memo ?? incoming.memo,
+    // 사진은 id 기준으로 합친다(같은 사진 중복 제거, 최대 장수 제한은 normalize 가 한다).
+    photos: [...fieldPhotosOf(base), ...fieldPhotosOf(incoming)],
     updatedAt: now ?? base.updatedAt ?? incoming.updatedAt ?? null,
   });
 }
@@ -503,18 +536,37 @@ export function readFieldNotes(storage: FieldNoteStorage | null = browserFieldNo
   }
 }
 
-/** 기록 저장 (실패해도 화면은 계속 동작) */
+/** 저장 결과 — 화면이 용량 초과와 저장 차단을 구분해 안내한다. */
+export interface FieldNotesWriteResult {
+  ok: boolean;
+  /** 실패 이유 (성공이면 null) */
+  reason: FieldPhotoStorageFailure | null;
+}
+
+/**
+ * 기록 저장 (실패해도 화면은 계속 동작).
+ * `QuotaExceededError` 여도 `setItem` 은 기존 값을 그대로 두므로 저장된 기록을 잃지 않는다.
+ * 호출한 쪽이 사진 첨부를 되돌릴 수 있도록 실패 이유를 함께 돌려준다.
+ */
+export function writeFieldNotesDetailed(
+  notes: FieldNotes,
+  storage: FieldNoteStorage | null = browserFieldNoteStorage(),
+): FieldNotesWriteResult {
+  if (!storage) return { ok: false, reason: "unavailable" };
+  try {
+    storage.setItem(FIELD_NOTE_STORAGE_KEY, serializeFieldNotes(notes));
+    return { ok: true, reason: null };
+  } catch (error) {
+    return { ok: false, reason: isQuotaExceededError(error) ? "quota" : "unknown" };
+  }
+}
+
+/** 기록 저장 (성공 여부만) */
 export function writeFieldNotes(
   notes: FieldNotes,
   storage: FieldNoteStorage | null = browserFieldNoteStorage(),
 ): boolean {
-  if (!storage) return false;
-  try {
-    storage.setItem(FIELD_NOTE_STORAGE_KEY, serializeFieldNotes(notes));
-    return true;
-  } catch {
-    return false;
-  }
+  return writeFieldNotesDetailed(notes, storage).ok;
 }
 
 /**
