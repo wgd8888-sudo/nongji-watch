@@ -135,15 +135,15 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
    * 고른 사진들을 압축해 방문 기록에 붙인다.
    * 저장(직렬화)에 성공한 경우에만 화면 상태를 바꾸므로, 저장 공간이 가득 차면 사진만 빠지고 기존 기록은 그대로다.
    */
-  const attachPhotos = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  const attachPhotos = async (files: File[]) => {
+    if (files.length === 0) return;
     setPhotoError(null);
     setPhotoBusy(true);
     let working = notes;
     let added = 0;
     let failure: string | null = null;
     try {
-      for (const file of Array.from(files)) {
+      for (const file of files) {
         const current = getFieldNote(working, candidate.id);
         if (fieldPhotosOf(current).length >= FIELD_PHOTO_MAX) {
           failure = `사진은 후보당 최대 ${FIELD_PHOTO_MAX}장까지 첨부할 수 있습니다.`;
@@ -665,7 +665,8 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                   multiple
                   className="hidden"
                   onChange={(event) => {
-                    const files = event.target.files;
+                    // FileList 는 live 객체라 input 값을 비우기 전에 배열로 복사해 둔다.
+                    const files = Array.from(event.target.files ?? []);
                     event.target.value = "";
                     void attachPhotos(files);
                   }}
