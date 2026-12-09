@@ -626,7 +626,9 @@ export function Dashboard() {
                 >
                   {row.name}
                   <span className="ml-1.5 text-[10.5px] opacity-70">{row.candidateCount}</span>
-                  {row.chipNote ? <span className={`ml-1 text-[9.5px] ${noteTone}`}>{row.chipNote}</span> : null}
+                  {row.chipNote && row.chipNote !== `후보 ${row.candidateCount}` ? (
+                    <span className={`ml-1 text-[9.5px] ${noteTone}`}>{row.chipNote}</span>
+                  ) : null}
                 </button>
               );
             })}
