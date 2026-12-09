@@ -11,7 +11,16 @@ import { formatDateTime, formatNumber } from "@/lib/format";
 import { todayISO } from "@/lib/config/options";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
 import { PRIORITY_GROUP_ORDER_NOTE, priorityGroupOf, priorityReasonOf, vehicleProfileOf } from "@/lib/priority";
-import { cacheWindowOf, collectionOverview } from "@/lib/sync-status";
+import {
+  buildRegionSyncRows,
+  candidateCountsByRegion,
+  emptyRegionNoteText,
+  ensureRegionInRun,
+  ensureRegionSelected,
+  regionSummaryText,
+  runnableRegionCodes,
+  visibleRegionRows,
+} from "@/lib/region-status";
 import { siteAnalysisOf } from "@/lib/site-analysis";
 import { FIELD_NOTES_EVENT, hasVisitRecord, readFieldNotes, type FieldNotes } from "@/lib/field-notes";
 import {
@@ -81,6 +90,10 @@ export function Dashboard() {
   const [cacheTtlHours, setCacheTtlHours] = useState(24);
   const [cacheLockMinutes, setCacheLockMinutes] = useState(3);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  /** 후보 0건으로 남은 이전 지역(수집 흔적)도 지역 칩·상태 줄에 보여 줄지 (화면에만 적용) */
+  const [showEmptyRegions, setShowEmptyRegions] = useState(false);
+  /** 지역 상태 줄에서 방금 수집을 시작한 지역 (진행 안내용) */
+  const [collectingRegion, setCollectingRegion] = useState<string | null>(null);
 
   const loadSyncStatus = useCallback(async () => {
     try {
@@ -200,6 +213,20 @@ export function Dashboard() {
     }
   }, [baseDate, months, minPyeong, maxPyeong, radiusM, runRegions, load, loadSyncStatus]);
 
+  /**
+   * 지역 상태 줄에서 지역 하나를 수집한다.
+   * 목록 필터와 실행 지역에 그 지역을 더해, 수집이 끝나면 결과가 화면에 그대로 보이게 한다.
+   */
+  const collectRegion = useCallback(
+    (code: string) => {
+      setCollectingRegion(code);
+      setRegionFilter((prev) => ensureRegionSelected(prev, code));
+      setRunRegions((prev) => ensureRegionInRun(prev, code));
+      void runPipeline([code]).finally(() => setCollectingRegion(null));
+    },
+    [runPipeline],
+  );
+
   // 상호 필터는 마지막에 적용해, 버튼 옆 숫자가 현재 지역·등급·검색 조건 안의 건수를 보여주게 한다.
   const scoped = useMemo(() => {
     return candidates.filter((candidate) => {
@@ -277,6 +304,42 @@ export function Dashboard() {
     }
     return [...map.values()];
   }, [regions, candidates, knownRegions]);
+
+  // 지역 칩·지역 수집 상태 줄이 같은 기준을 쓰도록 후보 수·캐시 상태를 한 번에 계산한다.
+  const candidateCounts = useMemo(() => candidateCountsByRegion(candidates), [candidates]);
+  const regionStatus = useMemo(
+    () =>
+      buildRegionSyncRows({
+        syncRegions,
+        options: regionOptions,
+        selected: regionFilter,
+        candidateCounts,
+        nowMs,
+        ttlMs: cacheTtlHours * 60 * 60 * 1000,
+        lockMs: cacheLockMinutes * 60 * 1000,
+      }),
+    [syncRegions, regionOptions, regionFilter, candidateCounts, nowMs, cacheTtlHours, cacheLockMinutes],
+  );
+  const regionRowsShown = useMemo(
+    () => visibleRegionRows(regionStatus.rows, { showTraces: showEmptyRegions }),
+    [regionStatus.rows, showEmptyRegions],
+  );
+  const hiddenTraceCount = regionStatus.rows.length - regionRowsShown.length;
+  const runnableSelectedCodes = useMemo(
+    () => runnableRegionCodes(regionStatus.rows, { selectedOnly: true }),
+    [regionStatus.rows],
+  );
+
+  /** 지역 칩을 골라 필터를 바꿀 때 선택 지역이 비면 “전체 보기”로 돌아간다. */
+  const toggleRegionFilter = (code: string) => {
+    setRegionFilter((prev) => (prev.includes(code) ? prev.filter((item) => item !== code) : [...prev, code]));
+  };
+
+  /** 선택한 지역 중 지금 수집 가능한 곳만 모아 수집 */
+  const collectSelectedRegions = useCallback(() => {
+    if (runnableSelectedCodes.length === 0) return;
+    void runPipeline(runnableSelectedCodes);
+  }, [runnableSelectedCodes, runPipeline]);
 
   // 위치로 고른 시군구는 실행 대상과 목록 필터에 함께 적용한다.
   const handleNearbyChange = useCallback((codes: string[]) => {
@@ -429,91 +492,152 @@ export function Dashboard() {
             defaultRegions={regions.map((region) => ({ code: region.code, name: region.name, sido: region.sido }))}
             recommendedMax={RECOMMENDED_MAX_REGIONS}
           />
-          {syncRegions.length > 0 ? (
-            <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5">
-              <span className="text-[10.5px] font-medium text-ink-faint">지역 수집 상태</span>
-              {(() => {
-                const overview = collectionOverview(
-                  syncRegions,
-                  nowMs,
-                  cacheTtlHours * 60 * 60 * 1000,
-                  cacheLockMinutes * 60 * 1000,
-                );
-                return (
-                  <span className="text-[10px] text-ink-faint">
-                    수집 가능 {overview.runnable} · 캐시 {overview.cached}
-                    {overview.nextText ? ` · 가장 이른 갱신까지 ${overview.nextText}` : ""}
-                  </span>
-                );
-              })()}
-              {syncRegions.map((region) => {
-                const window = cacheWindowOf({
-                  view: region,
-                  nowMs,
-                  ttlMs: cacheTtlHours * 60 * 60 * 1000,
-                  lockMs: cacheLockMinutes * 60 * 1000,
-                });
-                const tone =
-                  window.state === "expired" || window.state === "never"
-                    ? "border-emerald-500/30 text-emerald-300"
-                    : window.state === "expiring"
-                      ? "border-amber-500/30 text-amber-300"
-                      : window.state === "cooldown" || window.state === "error"
-                        ? "border-rose-500/30 text-rose-300"
-                        : "border-line text-ink-dim";
-                return (
-                  <span
-                    key={`sync-${region.sigunguCd}`}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] ${tone}`}
-                    title={`${window.note}${
-                      region.lastSyncedAt ? ` (최근 수집 ${formatDateTime(region.lastSyncedAt)})` : ""
-                    }`}
+          {regionStatus.rows.length > 0 ? (
+            <div className="mt-3 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                <span className="text-[10.5px] font-medium text-ink-faint">지역 수집 상태</span>
+                <span className="text-[10px] text-ink-faint">{regionSummaryText(regionStatus)}</span>
+                {regionStatus.selectedCount > 0 && runnableSelectedCodes.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={collectSelectedRegions}
+                    disabled={running}
+                    className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                    title="선택한 지역 중 캐시가 만료된 곳만 모아 수집합니다"
                   >
-                    <span className="font-medium">{region.regionName}</span>
-                    <span className="opacity-80">
-                      {window.state === "fresh" || window.state === "expiring"
-                        ? `${window.remainingText} 남음`
-                        : window.label}
+                    ▶ 선택 지역 {runnableSelectedCodes.length}곳 수집
+                  </button>
+                ) : null}
+                {hiddenTraceCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowEmptyRegions(true)}
+                    className="rounded-full border border-line px-2 py-0.5 text-[10px] text-ink-faint hover:text-ink-dim"
+                  >
+                    후보 0건 지역 {hiddenTraceCount}곳 보기
+                  </button>
+                ) : regionStatus.traceCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowEmptyRegions(false)}
+                    className="rounded-full border border-line px-2 py-0.5 text-[10px] text-ink-faint hover:text-ink-dim"
+                  >
+                    후보 0건 지역 {regionStatus.traceCount}곳 숨기기
+                  </button>
+                ) : null}
+                <Link href="/pipeline" className="text-[10px] text-ink-faint underline-offset-2 hover:text-ink-dim hover:underline">
+                  상세
+                </Link>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {regionRowsShown.map((row) => {
+                  const state = row.window?.state ?? null;
+                  const tone =
+                    state === "expired" || state === "never"
+                      ? "border-emerald-500/30 text-emerald-300"
+                      : state === "expiring"
+                        ? "border-amber-500/30 text-amber-300"
+                        : state === "cooldown" || state === "error"
+                          ? "border-rose-500/30 text-rose-300"
+                          : "border-line text-ink-dim";
+                  const syncView = syncRegions.find((item) => item.sigunguCd === row.code);
+                  return (
+                    <span
+                      key={`sync-${row.code}`}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] ${tone} ${
+                        row.selected ? "ring-1 ring-emerald-500/40" : ""
+                      } ${row.trace ? "opacity-70" : ""}`}
+                      title={`${row.name} · 후보 ${row.candidateCount}건 · ${
+                        row.window?.note ?? "수집 기록이 아직 없습니다."
+                      }${syncView?.lastSyncedAt ? ` (최근 수집 ${formatDateTime(syncView.lastSyncedAt)})` : ""}${
+                        row.trace ? " · 후보 0건으로 남은 이전 지역 흔적(기록은 그대로 둡니다)" : ""
+                      }`}
+                    >
+                      {row.selected ? <span className="text-[9px] font-semibold text-emerald-300">선택</span> : null}
+                      <span className="font-medium">{row.name}</span>
+                      <span className="opacity-80">{row.chipNote ?? "수집 전"}</span>
+                      <span className="opacity-60">후보 {row.candidateCount}</span>
+                      {row.trace ? <span className="opacity-70">흔적</span> : null}
+                      {row.window?.runnable ? (
+                        <button
+                          type="button"
+                          onClick={() => collectRegion(row.code)}
+                          disabled={running}
+                          className="rounded border border-current px-1 text-[9.5px] font-semibold hover:bg-white/10 disabled:opacity-50"
+                          title="이 지역만 수집하고 목록에 그 지역을 함께 표시합니다"
+                        >
+                          {collectingRegion === row.code ? "수집 중" : "수집"}
+                        </button>
+                      ) : null}
                     </span>
-                    {window.runnable ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRunRegions([region.sigunguCd]);
-                          void runPipeline([region.sigunguCd]);
-                        }}
-                        disabled={running}
-                        className="rounded border border-current px-1 text-[9.5px] font-semibold hover:bg-white/10 disabled:opacity-50"
-                      >
-                        수집
-                      </button>
-                    ) : null}
-                  </span>
-                );
-              })}
-              <Link href="/pipeline" className="text-[10px] text-ink-faint underline-offset-2 hover:text-ink-dim hover:underline">
-                상세
-              </Link>
+                  );
+                })}
+              </div>
+              {hiddenTraceCount > 0 ? (
+                <p className="text-[10px] leading-relaxed text-ink-faint">{emptyRegionNoteText(hiddenTraceCount)}</p>
+              ) : null}
             </div>
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-medium text-ink-faint">지역</span>
-            {regionOptions.map((region) => (
+            <button
+              type="button"
+              onClick={() => setRegionFilter([])}
+              title="모든 지역의 후보를 봅니다"
+              className={`rounded-full border px-3 py-1 text-[11.5px] transition-colors ${
+                regionFilter.length === 0
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                  : "border-line text-ink-faint hover:text-ink-dim"
+              }`}
+            >
+              전체
+              <span className="ml-1.5 text-[10.5px] opacity-70">{candidates.length}</span>
+            </button>
+            {regionRowsShown.map((row) => {
+              const active = regionFilter.includes(row.code);
+              const state = row.window?.state ?? null;
+              const noteTone =
+                state === "expired" || state === "never"
+                  ? "text-emerald-300/80"
+                  : state === "expiring"
+                    ? "text-amber-300/80"
+                    : state === "cooldown" || state === "error"
+                      ? "text-rose-300/80"
+                      : "text-ink-faint";
+              return (
+                <button
+                  key={row.code}
+                  type="button"
+                  onClick={() => toggleRegionFilter(row.code)}
+                  title={`${row.name} · 후보 ${row.candidateCount}건 · ${row.window?.note ?? "수집 기록 없음"}${
+                    row.trace ? " · 후보 0건으로 남은 이전 지역" : ""
+                  }`}
+                  className={`rounded-full border px-3 py-1 text-[11.5px] transition-colors ${
+                    active
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                      : row.trace
+                        ? "border-line/70 text-ink-faint/80 hover:text-ink-dim"
+                        : "border-line text-ink-faint hover:text-ink-dim"
+                  }`}
+                >
+                  {row.name}
+                  <span className="ml-1.5 text-[10.5px] opacity-70">{row.candidateCount}</span>
+                  {row.chipNote ? <span className={`ml-1 text-[9.5px] ${noteTone}`}>{row.chipNote}</span> : null}
+                </button>
+              );
+            })}
+            {hiddenTraceCount > 0 ? (
               <button
-                key={region.code}
                 type="button"
-                onClick={() => toggle(regionFilter, region.code, setRegionFilter)}
-                className={`rounded-full border px-3 py-1 text-[11.5px] transition-colors ${
-                  regionFilter.length === 0 || regionFilter.includes(region.code)
-                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                    : "border-line text-ink-faint hover:text-ink-dim"
-                }`}
+                onClick={() => setShowEmptyRegions(true)}
+                title="후보 0건으로 남은 이전 지역을 칩에 함께 보여 줍니다 (기록은 지우지 않습니다)"
+                className="rounded-full border border-dashed border-line px-2.5 py-1 text-[10.5px] text-ink-faint hover:text-ink-dim"
               >
-                {region.name}
+                + 후보 0건 {hiddenTraceCount}
               </button>
-            ))}
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
