@@ -555,7 +555,9 @@ export function Dashboard() {
                     >
                       {row.selected ? <span className="text-[9px] font-semibold text-emerald-300">선택</span> : null}
                       <span className="font-medium">{row.name}</span>
-                      <span className="opacity-80">{row.chipNote ?? "수집 전"}</span>
+                      {row.chipNote && row.chipNote !== `후보 ${row.candidateCount}` ? (
+                        <span className="opacity-80">{row.chipNote}</span>
+                      ) : null}
                       <span className="opacity-60">후보 {row.candidateCount}</span>
                       {row.trace ? <span className="opacity-70">흔적</span> : null}
                       {row.window?.runnable ? (
