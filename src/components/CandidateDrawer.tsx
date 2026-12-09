@@ -24,6 +24,14 @@ import {
   type FieldPhoto,
 } from "@/lib/field-photos";
 import {
+  photoAttachPlan,
+  photoBatchNotice,
+  photoProgressPercent,
+  photoProgressText,
+  type PhotoBatchFailure,
+  type PhotoBatchNotice,
+} from "@/lib/photo-batch";
+import {
   FIELD_NOTES_EVENT,
   applyFieldNoteToMarkdown,
   emptyFieldNote,
@@ -47,8 +55,11 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
   const [notes, setNotes] = useState<FieldNotes>({});
   const [notesReady, setNotesReady] = useState(false);
   const [storageNotice, setStorageNotice] = useState<string | null>(null);
-  const [photoError, setPhotoError] = useState<string | null>(null);
+  /** 사진 여러 장 첨부 결과 안내(성공·부분 실패·전부 실패) */
+  const [photoNotice, setPhotoNotice] = useState<PhotoBatchNotice | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
+  /** `N/M장 처리 중…` 진행 상태 (처리 중이 아니면 null) */
+  const [photoProgress, setPhotoProgress] = useState<{ done: number; total: number } | null>(null);
   const [previewPhoto, setPreviewPhoto] = useState<FieldPhoto | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const [showDraft, setShowDraft] = useState(false);
@@ -77,7 +88,8 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
   useEffect(() => {
     setShowDraft(false);
     setCopyState("idle");
-    setPhotoError(null);
+    setPhotoNotice(null);
+    setPhotoProgress(null);
     setPreviewPhoto(null);
   }, [candidate?.id]);
 
@@ -127,61 +139,96 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
       typeof window === "undefined" || window.confirm("이 후보의 체크·방문 기록과 사진을 지울까요? (다른 후보 기록은 그대로)");
     if (!confirmed) return;
     setPreviewPhoto(null);
-    setPhotoError(null);
+    setPhotoNotice(null);
     setNotes((prev) => setFieldNote(prev, candidate.id, emptyFieldNote()));
   };
 
   /**
    * 고른 사진들을 압축해 방문 기록에 붙인다.
    * 저장(직렬화)에 성공한 경우에만 화면 상태를 바꾸므로, 저장 공간이 가득 차면 사진만 빠지고 기존 기록은 그대로다.
+   * 여러 장을 고를 수 있으므로 “N/M장 처리 중…” 진행과 장마다의 실패 사유(파일명 포함)를 함께 보여 준다.
    */
   const attachPhotos = async (files: File[]) => {
     if (files.length === 0) return;
-    setPhotoError(null);
-    setPhotoBusy(true);
+    setPhotoNotice(null);
+
+    // 남은 자리(최대 4장)를 넘는 파일은 압축 전에 제외하고, 그 수를 결과에 적는다.
+    const plan = photoAttachPlan(photos.length, files.length, FIELD_PHOTO_MAX);
+    const accepted = files.slice(0, plan.accept);
+    if (accepted.length === 0) {
+      setPhotoNotice(
+        photoBatchNotice({ added: 0, attempted: 0, failures: [], skipped: plan.reject, maxPerCandidate: FIELD_PHOTO_MAX }),
+      );
+      return;
+    }
+
+    const failures: PhotoBatchFailure[] = [];
     let working = notes;
     let added = 0;
-    let failure: string | null = null;
+    let processed = 0;
+    let stoppedEarly = false;
+
+    setPhotoBusy(true);
+    setPhotoProgress({ done: 0, total: accepted.length });
     try {
-      for (const file of files) {
+      for (const file of accepted) {
         const current = getFieldNote(working, candidate.id);
-        if (fieldPhotosOf(current).length >= FIELD_PHOTO_MAX) {
-          failure = `사진은 후보당 최대 ${FIELD_PHOTO_MAX}장까지 첨부할 수 있습니다.`;
-          break;
-        }
         const compressed = await compressImageFile(file, { id: newPhotoId() });
         if (!compressed.ok) {
-          failure = failure ?? compressed.error;
+          failures.push({ name: file.name, reason: compressed.error });
+          processed += 1;
+          setPhotoProgress({ done: processed, total: accepted.length });
           continue;
         }
         const merged = addFieldPhoto(fieldPhotosOf(current), compressed.photo);
         if (merged.error) {
-          failure = failure ?? merged.error;
+          failures.push({ name: compressed.photo.name, reason: merged.error });
+          processed += 1;
+          setPhotoProgress({ done: processed, total: accepted.length });
           continue;
         }
         const nextNotes = setFieldNote(working, candidate.id, patchFieldNote(current, { photos: merged.photos }));
         const saved = writeFieldNotesDetailed(nextNotes);
         if (!saved.ok) {
           const reason = saved.reason ?? "unknown";
-          failure = failure ?? photoStorageErrorText(reason);
+          failures.push({ name: compressed.photo.name, reason: photoStorageErrorText(reason) });
+          processed += 1;
+          setPhotoProgress({ done: processed, total: accepted.length });
           // 용량 초과면 다음 사진도 같은 이유로 실패하므로 즉시 멈춘다(기존 기록은 저장소에 그대로).
-          if (reason === "quota") break;
+          if (reason === "quota") {
+            stoppedEarly = true;
+            break;
+          }
           continue;
         }
         working = nextNotes;
         added += 1;
+        processed += 1;
+        setPhotoProgress({ done: processed, total: accepted.length });
       }
     } finally {
       setPhotoBusy(false);
+      setPhotoProgress(null);
     }
+
+    const untried = accepted.length - processed;
     setNotes(working);
     if (added > 0) setStorageNotice(null);
-    setPhotoError(failure);
+    setPhotoNotice(
+      photoBatchNotice({
+        added,
+        attempted: processed,
+        failures,
+        skipped: plan.reject + (stoppedEarly ? untried : 0),
+        skipReason: stoppedEarly && untried > 0 && plan.reject === 0 ? "storage" : "slots",
+        maxPerCandidate: FIELD_PHOTO_MAX,
+      }),
+    );
   };
 
   const removePhoto = (photoId: string) => {
     setPreviewPhoto(null);
-    setPhotoError(null);
+    setPhotoNotice(null);
     updateNote((current) => patchFieldNote(current, { photos: removeFieldPhoto(fieldPhotosOf(current), photoId) }));
   };
 
@@ -671,6 +718,20 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                     void attachPhotos(files);
                   }}
                 />
+                {photoProgress ? (
+                  <div className="mt-2" aria-live="polite">
+                    <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full rounded-full bg-emerald-400 transition-all"
+                        style={{ width: `${photoProgressPercent(photoProgress.done, photoProgress.total)}%` }}
+                      />
+                    </div>
+                    <p className="mt-1 text-[10.5px] text-emerald-300">
+                      {photoProgressText(photoProgress.done, photoProgress.total)} 사진은 기기를 떠나지 않고 이 브라우저에만
+                      저장됩니다.
+                    </p>
+                  </div>
+                ) : null}
                 {photos.length === 0 ? (
                   <p className="mt-1.5 text-[10.5px] leading-relaxed text-ink-faint">
                     사진을 붙이면 방문 기록으로 인정되고, 인쇄/PDF·백업에 함께 들어갑니다. 최대{" "}
@@ -705,8 +766,19 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                     ))}
                   </ul>
                 )}
-                {photoError ? (
-                  <p className="mt-1.5 text-[10.5px] leading-relaxed text-rose-300">{photoError}</p>
+                {photoNotice ? (
+                  <p
+                    className={`mt-1.5 text-[10.5px] leading-relaxed ${
+                      photoNotice.tone === "ok"
+                        ? "text-emerald-300"
+                        : photoNotice.tone === "warn"
+                          ? "text-amber-300"
+                          : "text-rose-300"
+                    }`}
+                    role="status"
+                  >
+                    {photoNotice.text}
+                  </p>
                 ) : null}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
