@@ -15,6 +15,8 @@ import {
   type NameFilter,
 } from "@/lib/display-name";
 import { candidateMapLinks } from "@/lib/map-links";
+import { FIELD_NOTES_EVENT, readFieldNotes, type FieldNotes } from "@/lib/field-notes";
+import { fieldProgressLabel, fieldProgressOf, fieldProgressText, visitBadgeOf } from "@/lib/field-progress";
 import {
   PRIORITY_GROUP_ORDER_NOTE,
   priorityReasonOf,
@@ -47,6 +49,8 @@ export function ReportsView() {
   const [landStatus, setLandStatus] = useState<"live" | "unconfigured" | null>(null);
   const [parcelSource, setParcelSource] = useState<{ kind: "vworld" | "farmmap" | null } | null>(null);
   const [downloading, setDownloading] = useState<Format | null>(null);
+  /** 브라우저에 저장된 현장 방문 기록 (대시보드 드로어에서 저장한 기록도 이어받는다) */
+  const [fieldNotes, setFieldNotes] = useState<FieldNotes>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -70,6 +74,18 @@ export function ReportsView() {
       })
       .catch(() => undefined);
   }, [load]);
+
+  // 현장 방문 기록은 localStorage에만 있다 — 드로어 저장·다른 탭 변경을 리포트에도 바로 반영한다.
+  useEffect(() => {
+    const sync = () => setFieldNotes(readFieldNotes());
+    sync();
+    window.addEventListener(FIELD_NOTES_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(FIELD_NOTES_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
 
   // 대시보드의 '리포트 열기'가 넘겨준 필터를 이어받는다(현재 필터 그대로 내보내기).
   useEffect(() => {
@@ -185,6 +201,10 @@ export function ReportsView() {
 
   const totalFarmland = filtered.reduce((sum, c) => sum + c.farmlandStats.total, 0);
   const generatedAt = new Date().toISOString();
+
+  // 현장 확인 진행률 — 지금 리포트에 보이는 후보 기준(방문·체크만·사진)
+  const fieldProgress = fieldProgressOf(filtered, fieldNotes);
+  const fieldProgressSummary = fieldProgressText(fieldProgress);
 
   return (
     <div className="space-y-6">
@@ -306,6 +326,28 @@ export function ReportsView() {
               <p className="mt-1 text-[11.5px] text-ink-faint">
                 생성 {formatDateTime(generatedAt)} · 후보 {filtered.length}건 · 인접 필지 {totalFarmland}건
               </p>
+              {fieldProgressSummary ? (
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <span className="text-[10.5px] font-medium text-ink-faint">현장 확인</span>
+                  <div
+                    className="h-1.5 w-24 overflow-hidden rounded-full bg-white/10"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={fieldProgress.percent}
+                    aria-label={fieldProgressLabel(fieldProgress)}
+                  >
+                    <div
+                      className={`h-full rounded-full ${fieldProgress.percent > 0 ? "bg-sky-400/70" : "bg-white/10"}`}
+                      style={{ width: `${fieldProgress.percent}%` }}
+                    />
+                  </div>
+                  <span className="text-[10.5px] text-ink-dim">{fieldProgressSummary}</span>
+                  {fieldProgress.visited > 0 ? (
+                    <span className="text-[9.5px] text-ink-faint">방문 기록은 이 브라우저에만 저장됩니다</span>
+                  ) : null}
+                </div>
+              ) : null}
               <p className="mt-0.5 text-[10.5px] text-ink-faint">{PRIORITY_GROUP_ORDER_NOTE}</p>
             </div>
             <div className="text-[11px] text-ink-faint">
@@ -425,6 +467,25 @@ export function ReportsView() {
                                 : ""}
                               {candidate.address}
                             </div>
+                            {(() => {
+                              const badge = visitBadgeOf(fieldNotes[candidate.id]);
+                              if (!badge) return null;
+                              return (
+                                <div className="mt-1">
+                                  <span
+                                    className={`inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[9.5px] font-medium ${
+                                      badge.tone === "visited"
+                                        ? "border-sky-500/40 bg-sky-500/10 text-sky-300"
+                                        : "border-line bg-white/5 text-ink-faint"
+                                    }`}
+                                    title={badge.title}
+                                  >
+                                    <span aria-hidden>📝</span>
+                                    <span className="truncate">{badge.text}</span>
+                                  </span>
+                                </div>
+                              );
+                            })()}
                           </>
                         );
                       })()}

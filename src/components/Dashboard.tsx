@@ -23,6 +23,7 @@ import {
 } from "@/lib/region-status";
 import { siteAnalysisOf } from "@/lib/site-analysis";
 import { FIELD_NOTES_EVENT, hasVisitRecord, readFieldNotes, type FieldNotes } from "@/lib/field-notes";
+import { fieldProgressLabel, fieldProgressOf, fieldProgressText, visitBadgeOf } from "@/lib/field-progress";
 import {
   NAME_FILTER_OPTIONS,
   candidateSearchText,
@@ -264,6 +265,10 @@ export function Dashboard() {
     () => scoped.filter((candidate) => hasVisitRecord(fieldNotes[candidate.id])).length,
     [scoped, fieldNotes],
   );
+
+  /** 지금 목록에 보이는 후보 기준의 현장 확인 진행률 (방문·체크·사진) */
+  const fieldProgress = useMemo(() => fieldProgressOf(filtered, fieldNotes), [filtered, fieldNotes]);
+  const fieldProgressSummary = fieldProgressText(fieldProgress);
 
   const stats = useMemo(() => {
     const high = filtered.filter((c) => c.score.grade === "high").length;
@@ -836,6 +841,28 @@ export function Dashboard() {
       </div>
 
       <div className="panel overflow-hidden">
+        {!loading && !error && fieldProgressSummary ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line-soft bg-white/[0.02] px-4 py-2.5 lg:px-5">
+            <span className="text-[10.5px] font-medium text-ink-faint">현장 확인 진행</span>
+            <div
+              className="h-1.5 w-24 overflow-hidden rounded-full bg-white/10"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={fieldProgress.percent}
+              aria-label={fieldProgressLabel(fieldProgress)}
+            >
+              <div
+                className={`h-full rounded-full ${fieldProgress.percent > 0 ? "bg-sky-400/70" : "bg-white/10"}`}
+                style={{ width: `${fieldProgress.percent}%` }}
+              />
+            </div>
+            <span className="text-[10.5px] text-ink-dim">{fieldProgressSummary}</span>
+            {fieldProgress.visited > 0 ? (
+              <span className="text-[10px] text-ink-faint">방문 기록은 이 브라우저에만 저장됩니다</span>
+            ) : null}
+          </div>
+        ) : null}
         {loading ? (
           <div className="flex items-center justify-center gap-3 py-20 text-sm text-ink-dim">
             <Spinner /> 후보를 불러오는 중입니다
@@ -947,6 +974,25 @@ export function Dashboard() {
                                 : null}
                               {address}
                             </div>
+                            {(() => {
+                              const badge = visitBadgeOf(fieldNotes[candidate.id]);
+                              if (!badge) return null;
+                              return (
+                                <div className="mt-1">
+                                  <span
+                                    className={`inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                                      badge.tone === "visited"
+                                        ? "border-sky-500/40 bg-sky-500/10 text-sky-300"
+                                        : "border-line bg-white/5 text-ink-faint"
+                                    }`}
+                                    title={badge.title}
+                                  >
+                                    <span aria-hidden>📝</span>
+                                    <span className="truncate">{badge.text}</span>
+                                  </span>
+                                </div>
+                              );
+                            })()}
                           </>
                         );
                       })()}

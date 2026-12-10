@@ -163,3 +163,62 @@ describe("민원 초안의 수신처", () => {
     expect(draft.body).not.toContain("— 농지 담당");
   });
 });
+
+describe("인접 지역(세종·대전·충남) 연락처", () => {
+  it("세종·대전은 공식 민원콜센터 번호로 연결한다", () => {
+    const sejong = regionContactOf("세종특별자치시");
+    expect(sejong.matched).toBe(true);
+    expect(sejong.agency).toBe("세종특별자치시청");
+    expect(sejong.department).toBe("농업정책과");
+    expect(sejong.phone).toBe("044-120");
+    expect(regionContactLine(sejong)).toBe("세종특별자치시청 농업정책과 (044-120)");
+    expect(regionContactNote(sejong)).toContain("농지관리팀");
+
+    const daejeon = regionContactOf("대전광역시");
+    expect(daejeon.matched).toBe(true);
+    expect(daejeon.phone).toBe("042-120");
+    expect(regionContactLine(daejeon)).toBe("대전광역시청 (042-120)");
+    expect(regionContactNote(daejeon)).toContain("자치구");
+  });
+
+  it("천안·아산은 농지전용 담당 팀 직통번호를 쓴다", () => {
+    const cheonan = regionContactOf("천안시");
+    expect(cheonan.matched).toBe(true);
+    expect(cheonan.department).toBe("허가과 농지전용팀");
+    expect(cheonan.departmentPhone).toBe("041-521-2163");
+    expect(regionContactLine(cheonan)).toBe("천안시청 허가과 농지전용팀 (041-521-2163)");
+
+    const asan = regionContactOf("아산시");
+    expect(asan.matched).toBe(true);
+    expect(asan.departmentPhone).toBe("041-540-2372");
+    expect(regionContactLine(asan)).toBe("아산시청 허가과 농지전용팀 (041-540-2372)");
+    expect(regionContactNote(asan)).toContain("1422-42");
+  });
+
+  it("공주는 농업기술센터 농업정책과(농지법 사후관리)로 연결한다", () => {
+    const gongju = regionContactOf("공주시");
+    expect(gongju.matched).toBe(true);
+    expect(gongju.departmentPhone).toBe("041-840-3404");
+    expect(gongju.phone).toBe("041-840-3800");
+    expect(regionContactLine(gongju)).toBe("공주시청 농업기술센터 농업정책과 (041-840-3404)");
+    expect(regionContactNote(gongju)).toContain("041-840-3407");
+  });
+
+  it("접미사가 빠진 표기(세종·대전·천안·아산·공주)도 같은 곳으로 찾는다", () => {
+    expect(regionContactOf("세종").agency).toBe("세종특별자치시청");
+    expect(regionContactOf("세종시").phone).toBe("044-120");
+    expect(regionContactOf("대전").phone).toBe("042-120");
+    expect(regionContactOf("천안").department).toBe("허가과 농지전용팀");
+    expect(regionContactOf("아산").departmentPhone).toBe("041-540-2372");
+    expect(regionContactOf("공주").phone).toBe("041-840-3800");
+  });
+
+  it("새로 등록한 지역은 민원 초안 수신처도 실제 부서·번호로 채운다", () => {
+    const cheonan = buildComplaintDraft(candidate({ sigunguName: "천안시" }));
+    expect(cheonan.agency).toBe("천안시청 허가과 농지전용팀 (041-521-2163)");
+    expect(cheonan.body).toContain("041-521-2163");
+
+    const sejong = buildComplaintDraft(candidate({ sigunguName: "세종특별자치시" }));
+    expect(sejong.agency).toBe("세종특별자치시청 농업정책과 (044-120)");
+  });
+});
