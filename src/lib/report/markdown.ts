@@ -6,6 +6,13 @@ import { candidateMapLinks, parcelMapLinks, type MapLinks } from "../map-links";
 import { candidateCoordinate, coordPointText, coordSourceText } from "../coords";
 import { siteAnalysisOf } from "../site-analysis";
 import {
+  fieldRecordLine,
+  fieldRecordShortText,
+  fieldRecordSummaryText,
+  type FieldRecordExport,
+  type FieldRecordMap,
+} from "../field-export";
+import {
   PRIORITY_GROUP_LABEL,
   PRIORITY_GROUP_ORDER_NOTE,
   VEHICLE_TIER_LABEL,
@@ -21,6 +28,11 @@ export interface MarkdownMeta {
   storeName?: string;
   /** 적용된 필터 문구 (예: "🚗 차량유입 높음만") — 현장에서 어떤 조건의 목록인지 확인용 */
   filters?: string[];
+  /**
+   * 브라우저에 저장된 현장 기록 요약 (후보 ID별).
+   * 있으면 리포트에 방문일·동시 주차·체크·사진 장수·메모를 함께 적는다(사진 원본은 제외).
+   */
+  fieldRecords?: FieldRecordMap;
 }
 
 /** 현장 확인용 지도 링크 묶음 — Markdown 링크로 만든다 */
@@ -60,6 +72,15 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
   }
   lines.push(`- 데이터 모드: ${modeLabel(meta.dataMode)}`);
   lines.push(`- 후보 수: ${candidates.length}건`);
+  // 현장 기록은 브라우저에만 있으므로, 넘겨받은 요약만 적는다(지금 목록에 있는 후보 기준).
+  const fieldRecords = meta.fieldRecords ?? {};
+  const recordOf = (candidate: Candidate): FieldRecordExport | null => fieldRecords[candidate.id] ?? null;
+  const shownRecords = candidates.map(recordOf).filter((record): record is FieldRecordExport => Boolean(record));
+  if (shownRecords.length > 0) {
+    lines.push(
+      `- ${fieldRecordSummaryText(shownRecords)} 포함 — 방문일·동시 주차·체크·사진 장수·메모는 이 브라우저에 저장된 현장 기록입니다(사진 원본은 화면·인쇄/PDF에만 첨부).`,
+    );
+  }
   if (meta.filters && meta.filters.length > 0) {
     lines.push(`- 적용 필터: ${meta.filters.join(" · ")}`);
   }
@@ -88,8 +109,14 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
 
   lines.push("## 요약");
   lines.push("");
-  lines.push("| # | 등급 | 점수 | 시군구 | 지번 | 상호 | 대지(㎡) | 인접 농지 | 지도 검증 | 차량 유입 | 카카오맵 |");
-  lines.push("|---:|---|---:|---|---|---|---:|---|---|---|---|");
+  lines.push(
+    `| # | 등급 | 점수 | 시군구 | 지번 | 상호 | 대지(㎡) | 인접 농지 | 지도 검증 | 차량 유입 | 카카오맵 |${
+      shownRecords.length > 0 ? " 현장 기록 |" : ""
+    }`,
+  );
+  lines.push(
+    `|---:|---|---:|---|---|---|---:|---|---|---|---|${shownRecords.length > 0 ? "---|" : ""}`,
+  );
   candidates.forEach((candidate, index) => {
     const links = candidateMapLinks(candidate, { name: resolveDisplayName(candidate).name });
     lines.push(
@@ -101,7 +128,9 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
           : `${candidate.farmlandStats.total}필지 (전 ${candidate.farmlandStats.jeon}/답 ${candidate.farmlandStats.dap}/과 ${candidate.farmlandStats.gwa})`
       } | ${
         DATA_STATUS_LABEL[candidate.poi.status]
-      } | ${cell(VEHICLE_TIER_LABEL[vehicleProfileOf(candidate).tier])} | ${mapLinkMd(links)} |`,
+      } | ${cell(VEHICLE_TIER_LABEL[vehicleProfileOf(candidate).tier])} | ${mapLinkMd(links)} |${
+        shownRecords.length > 0 ? ` ${cell(fieldRecordShortText(recordOf(candidate)))} |` : ""
+      }`,
     );
   });
   lines.push("");
@@ -155,6 +184,16 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
       }`,
     );
     lines.push(`- 정렬 단계: ${PRIORITY_GROUP_LABEL[priorityGroupOf(candidate)]}`);
+    const record = recordOf(candidate);
+    if (record) {
+      lines.push(`- 현장 기록: ${cell(fieldRecordLine(record))}`);
+      if (record.memo) {
+        lines.push("- 현장 메모:");
+        for (const memoLine of record.memo.split("\n")) {
+          lines.push(`  - ${cell(memoLine.trim()) || "(빈 줄)"}`);
+        }
+      }
+    }
     if (candidate.landStatus && candidate.landStatus !== "verified") {
       lines.push(`- 인접 농지 조회: ${DATA_STATUS_LABEL[candidate.landStatus]} (가짜 필지 없음)`);
     }

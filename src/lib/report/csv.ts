@@ -5,6 +5,7 @@ import { candidateMapLinks, parcelMapLinks } from "../map-links";
 import { candidateCoordinate, coordPointText } from "../coords";
 import { VEHICLE_TIER_TEXT, priorityGroupOf, priorityReasonOf, vehicleProfileOf } from "../priority";
 import { siteAnalysisOf } from "../site-analysis";
+import { FIELD_RECORD_COLUMNS, fieldRecordCells, type FieldRecordExport, type FieldRecordMap } from "../field-export";
 
 export const CSV_COLUMNS = [
   "순번",
@@ -80,12 +81,22 @@ export function farmlandDetailCell(candidate: Candidate): string {
     .join(" ; ");
 }
 
-export function candidateToRow(candidate: Candidate, index: number): string[] {
+/**
+ * 후보 1건을 CSV 한 행으로 만든다.
+ * - `record`를 넘기지 않으면 현장 기록 열 없이(기존 형식)
+ * - `null`을 넘기면 현장 기록 열은 있지만 이 후보 기록은 빈 칸
+ * - 기록을 넘기면 방문일·동시 주차·체크·사진·메모·저장 시각을 덧붙인다
+ */
+export function candidateToRow(
+  candidate: Candidate,
+  index: number,
+  record?: FieldRecordExport | null,
+): string[] {
   const vehicle = vehicleProfileOf(candidate);
   const group = priorityGroupOf(candidate);
   const links = candidateMapLinks(candidate, { name: resolveDisplayName(candidate).name });
   const site = siteAnalysisOf(candidate);
-  return [
+  const row = [
     String(index + 1),
     GRADE_LABEL[candidate.score.grade],
     String(candidate.score.score),
@@ -128,13 +139,34 @@ export function candidateToRow(candidate: Candidate, index: number): string[] {
     links.roadviewUrl ?? "",
     farmlandDetailCell(candidate),
   ];
+  if (record === undefined) return row;
+  return [...row, ...fieldRecordCells(record)];
 }
 
-export function buildCsv(candidates: Candidate[], options: { bom?: boolean } = {}): string {
+/** 지금 목록에 현장 기록이 하나라도 있으면 열을 덧붙인다(없으면 기존 형식 그대로). */
+export function csvIncludesFieldRecords(
+  candidates: readonly Candidate[],
+  records?: FieldRecordMap | null,
+): boolean {
+  if (!records) return false;
+  return candidates.some((candidate) => Boolean(records[candidate.id]));
+}
+
+export function csvColumnsFor(includeFieldRecords: boolean): readonly string[] {
+  return includeFieldRecords ? [...CSV_COLUMNS, ...FIELD_RECORD_COLUMNS] : CSV_COLUMNS;
+}
+
+export function buildCsv(
+  candidates: Candidate[],
+  options: { bom?: boolean; records?: FieldRecordMap | null } = {},
+): string {
   const { bom = true } = options;
-  const lines = [CSV_COLUMNS.join(",")];
+  // 브라우저 현장 기록이 있으면 뒤에 6칸을 덧붙인다(기존 열 순서·개수는 그대로).
+  const includeRecords = csvIncludesFieldRecords(candidates, options.records);
+  const lines = [csvColumnsFor(includeRecords).join(",")];
   candidates.forEach((candidate, index) => {
-    lines.push(candidateToRow(candidate, index).map(escapeCsvCell).join(","));
+    const record = includeRecords ? (options.records?.[candidate.id] ?? null) : undefined;
+    lines.push(candidateToRow(candidate, index, record).map(escapeCsvCell).join(","));
   });
   const body = lines.join("\r\n");
   return bom ? `\uFEFF${body}` : body;

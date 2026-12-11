@@ -23,6 +23,7 @@ import {
 } from "@/lib/region-status";
 import { siteAnalysisOf } from "@/lib/site-analysis";
 import { FIELD_NOTES_EVENT, hasVisitRecord, readFieldNotes, type FieldNotes } from "@/lib/field-notes";
+import { exportFileNameOf, requestExport, saveBlobAsFile } from "@/lib/export-download";
 import { fieldProgressLabel, fieldProgressOf, fieldProgressText, visitBadgeOf } from "@/lib/field-progress";
 import {
   NAME_FILTER_OPTIONS,
@@ -60,6 +61,9 @@ export function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Candidate | null>(null);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  /** CSV 내보내기 안내 (현장 기록 포함 여부) */
+  const [exportNote, setExportNote] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [runNote, setRunNote] = useState<string | null>(null);
   const [regions, setRegions] = useState<Region[]>([]);
@@ -394,8 +398,8 @@ export function Dashboard() {
     return qs ? `/reports?${qs}` : "/reports";
   }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, visitOnly, filtered, query]);
 
-  const exportCsvHref = useMemo(() => {
-    const params = new URLSearchParams({ format: "csv" });
+  const exportQuery = useMemo(() => {
+    const params = new URLSearchParams();
     if (regionFilter.length > 0) params.set("region", regionFilter.join(","));
     if (gradeFilter.length > 0) params.set("grade", gradeFilter.join(","));
     if (nameFilter !== "all") params.set("name", nameFilter);
@@ -405,8 +409,33 @@ export function Dashboard() {
       for (const candidate of filtered) params.append("id", candidate.id);
     }
     if (query.trim()) params.set("q", query.trim());
-    return `/api/export?${params.toString()}`;
+    return params.toString();
   }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, visitOnly, filtered, query]);
+
+  /** 지금 목록에 기록(체크 포함)이 있는 후보 수 — CSV에 함께 담기는 건수 */
+  const fieldRecordCount = useMemo(
+    () => filtered.filter((candidate) => Boolean(fieldNotes[candidate.id])).length,
+    [filtered, fieldNotes],
+  );
+
+  /** 지금 화면의 필터 + 브라우저 현장 기록을 함께 담아 CSV로 받는다. */
+  const exportCsv = useCallback(async () => {
+    setExportingCsv(true);
+    setExportNote(null);
+    try {
+      const { response, withFieldNotes } = await requestExport("csv", exportQuery, {
+        notes: fieldNotes,
+        ids: filtered.map((candidate) => candidate.id),
+      });
+      const blob = await response.blob();
+      saveBlobAsFile(blob, exportFileNameOf(response, "csv"));
+      if (fieldRecordCount > 0 && !withFieldNotes) {
+        setExportNote("현장 기록은 이번 CSV에 포함하지 못했습니다(서버 기본 형식으로 내려받음).");
+      }
+    } finally {
+      setExportingCsv(false);
+    }
+  }, [exportQuery, fieldNotes, filtered, fieldRecordCount]);
 
   return (
     <div className="space-y-6">
@@ -450,13 +479,23 @@ export function Dashboard() {
           >
             리포트 열기{filterActive ? ` (${filtered.length}건)` : ""}
           </Link>
-          <a
-            href={exportCsvHref}
-            className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink"
-            title="지금 화면의 필터가 적용된 후보 목록을 CSV로 받습니다 (카카오맵·로드뷰 링크 포함)"
+          <button
+            type="button"
+            onClick={() => void exportCsv()}
+            disabled={exportingCsv}
+            className="inline-flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink disabled:opacity-50"
+            title={
+              fieldRecordCount > 0
+                ? `지금 화면의 필터가 적용된 후보 목록을 CSV로 받습니다 — 현장 기록 ${fieldRecordCount}건(방문일·주차·체크·사진 장수·메모)도 함께 담깁니다`
+                : "지금 화면의 필터가 적용된 후보 목록을 CSV로 받습니다 (카카오맵·로드뷰 링크 포함)"
+            }
           >
-            ⤓ CSV
-          </a>
+            {exportingCsv ? <Spinner size={12} /> : "⤓"} CSV
+            {fieldRecordCount > 0 ? (
+              <span className="text-[10px] text-sky-300/80">현장 {fieldRecordCount}</span>
+            ) : null}
+          </button>
+          {exportNote ? <span className="text-[10.5px] text-amber-300/90">{exportNote}</span> : null}
         </div>
       </div>
 

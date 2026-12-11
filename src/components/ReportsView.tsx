@@ -16,6 +16,7 @@ import {
 } from "@/lib/display-name";
 import { candidateMapLinks } from "@/lib/map-links";
 import { FIELD_NOTES_EVENT, readFieldNotes, type FieldNotes } from "@/lib/field-notes";
+import { exportFileNameOf, requestExport, saveBlobAsFile } from "@/lib/export-download";
 import { fieldProgressLabel, fieldProgressOf, fieldProgressText, visitBadgeOf } from "@/lib/field-progress";
 import {
   PRIORITY_GROUP_ORDER_NOTE,
@@ -49,6 +50,8 @@ export function ReportsView() {
   const [landStatus, setLandStatus] = useState<"live" | "unconfigured" | null>(null);
   const [parcelSource, setParcelSource] = useState<{ kind: "vworld" | "farmmap" | null } | null>(null);
   const [downloading, setDownloading] = useState<Format | null>(null);
+  /** 내보내기 안내 (현장 기록 포함 여부) */
+  const [downloadNote, setDownloadNote] = useState<string | null>(null);
   /** 브라우저에 저장된 현장 방문 기록 (대시보드 드로어에서 저장한 기록도 이어받는다) */
   const [fieldNotes, setFieldNotes] = useState<FieldNotes>({});
 
@@ -126,6 +129,9 @@ export function ReportsView() {
     [candidates, grade, region, name, vehicleHighOnly, ids, query],
   );
 
+  /** 지금 목록에 기록(체크 포함)이 있는 후보 수 — 내보내기에 함께 담기는 건수 */
+  const recordCount = filtered.filter((candidate) => Boolean(fieldNotes[candidate.id])).length;
+
   const vehicleHighCount = useMemo(() => {
     return candidates.filter((candidate) => {
       if (grade !== "all" && candidate.score.grade !== grade) return false;
@@ -161,11 +167,12 @@ export function ReportsView() {
   }, [vehicleHighOnly, visitOnly, ids, grade, region, name, query, regions]);
 
   const buildMarkdown = useCallback(async (): Promise<string> => {
-    const response = await fetch(`/api/export?format=md${queryString ? `&${queryString}` : ""}`, {
-      cache: "no-store",
+    const { response } = await requestExport("md", queryString, {
+      notes: fieldNotes,
+      ids: filtered.map((candidate) => candidate.id),
     });
     return await response.text();
-  }, [queryString]);
+  }, [queryString, fieldNotes, filtered]);
 
   const copyMarkdown = async () => {
     try {
@@ -180,20 +187,17 @@ export function ReportsView() {
 
   const download = async (format: Format) => {
     setDownloading(format);
+    setDownloadNote(null);
     try {
-      const response = await fetch(`/api/export?format=${format}${queryString ? `&${queryString}` : ""}`);
+      const { response, withFieldNotes } = await requestExport(format, queryString, {
+        notes: fieldNotes,
+        ids: filtered.map((candidate) => candidate.id),
+      });
       const blob = await response.blob();
-      const disposition = response.headers.get("Content-Disposition") ?? "";
-      const match = /filename\*=UTF-8''([^;]+)/.exec(disposition);
-      const filename = match ? decodeURIComponent(match[1]) : `nongji_candidates.${format}`;
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = filename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
+      saveBlobAsFile(blob, exportFileNameOf(response, format));
+      if (recordCount > 0 && !withFieldNotes) {
+        setDownloadNote("현장 기록은 이번 파일에 포함하지 못했습니다(서버 기본 형식으로 내려받음).");
+      }
     } finally {
       setDownloading(null);
     }
@@ -269,6 +273,7 @@ export function ReportsView() {
             type="button"
             onClick={() => void download("csv")}
             disabled={downloading !== null || filtered.length === 0}
+            title={recordCount > 0 ? `지금 필터의 후보와 현장 기록 ${recordCount}건을 함께 담습니다` : "지금 필터의 후보 목록"}
             className="inline-flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink disabled:opacity-50"
           >
             {downloading === "csv" ? <Spinner size={12} /> : "⤓"} CSV
@@ -277,6 +282,7 @@ export function ReportsView() {
             type="button"
             onClick={() => void download("md")}
             disabled={downloading !== null || filtered.length === 0}
+            title={recordCount > 0 ? `지금 필터의 후보와 현장 기록 ${recordCount}건을 함께 담습니다` : "지금 필터의 후보 목록"}
             className="inline-flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink disabled:opacity-50"
           >
             {downloading === "md" ? <Spinner size={12} /> : "⤓"} Markdown
@@ -355,6 +361,12 @@ export function ReportsView() {
               <div className="mt-0.5 text-[10.5px]">
                 현재 화면의 필터가 그대로 CSV·Markdown에 들어갑니다
               </div>
+              {recordCount > 0 ? (
+                <div className="mt-0.5 text-[10.5px] text-sky-300/80">
+                  현장 기록 {recordCount}건(방문일·주차·체크·사진 장수·메모)도 함께 담깁니다 — 사진 원본은 제외
+                </div>
+              ) : null}
+              {downloadNote ? <div className="mt-0.5 text-[10.5px] text-amber-300/90">{downloadNote}</div> : null}
             </div>
           </div>
         </div>

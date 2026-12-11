@@ -298,3 +298,71 @@ describe("Markdown 리포트", () => {
     expect(md).toContain("상호: 온달카페 (인허가) / 지도 장소명: 성석 카페 온달");
   });
 });
+
+describe("CSV·Markdown 현장 기록", () => {
+  const record = {
+    visitDate: "2026-12-04",
+    parkingCount: "6",
+    checkedCount: 5,
+    photoCount: 2,
+    memo: "성토 흔적\n출입로 포장",
+    updatedAt: "2026-12-10T02:14:00.000Z",
+  };
+
+  it("현장 기록이 있으면 CSV 뒤에 6칸을 덧붙인다", () => {
+    const csv = buildCsv([candidate()], { bom: false, records: { "4375025000104120003": record } });
+    const lines = csv.split("\r\n");
+    const header = lines[0].split(",");
+    expect(header).toHaveLength(CSV_COLUMNS.length + 6);
+    expect(header.slice(-6)).toEqual(["현장방문일", "동시주차", "현장체크", "현장사진", "현장메모", "기록저장"]);
+    expect(lines[1]).toContain("2026-12-04");
+    expect(lines[1]).toContain("5/17");
+    expect(lines[1]).toContain('"성토 흔적\n출입로 포장"');
+    const row = candidateToRow(candidate(), 0, record);
+    expect(row).toHaveLength(CSV_COLUMNS.length + 6);
+    expect(row.slice(-6)).toEqual([
+      "2026-12-04",
+      "6",
+      "5/17",
+      "2",
+      "성토 흔적\n출입로 포장",
+      expect.stringContaining("2026"),
+    ]);
+  });
+
+  it("현장 기록이 없는 후보는 빈 칸으로 두고 열은 유지한다", () => {
+    const csv = buildCsv([candidate(), candidate({ id: "4375025000104130001" })], {
+      bom: false,
+      records: { "4375025000104130001": record },
+    });
+    const lines = csv.split("\r\n");
+    expect(lines[0].split(",")).toHaveLength(CSV_COLUMNS.length + 6);
+    expect(candidateToRow(candidate(), 0, null).slice(-6)).toEqual(["", "", "", "", "", ""]);
+    expect(candidateToRow(candidate(), 0)).toHaveLength(CSV_COLUMNS.length);
+  });
+
+  it("목록에 걸리는 기록이 없으면 기존 형식 그대로", () => {
+    const csv = buildCsv([candidate()], { bom: false, records: { "다른후보": record } });
+    expect(csv.split("\r\n")[0]).toBe(CSV_COLUMNS.join(","));
+    expect(buildCsv([candidate()], { bom: false })).toBe(buildCsv([candidate()], { bom: false, records: {} }));
+  });
+
+  it("Markdown 머리말·요약표·상세에 현장 기록을 넣는다", () => {
+    const md = buildMarkdownReport([candidate()], {
+      dataMode: "live",
+      fieldRecords: { "4375025000104120003": record },
+    });
+    expect(md).toContain("현장 기록 1건 · 방문 1건 · 사진 2장");
+    expect(md).toContain("이 브라우저에 저장된 현장 기록");
+    expect(md).toContain("| 현장 기록 |");
+    expect(md).toContain("방문 12-04 · 주차 6 · 체크 5/17 · 사진 2장");
+    expect(md).toContain("- 현장 기록: 방문 2026-12-04 · 동시 주차 6대 · 체크 5/17 · 사진 2장");
+    expect(md).toContain("- 현장 메모:\n  - 성토 흔적\n  - 출입로 포장");
+  });
+
+  it("현장 기록이 없으면 Markdown에 현장 기록 문구가 없다", () => {
+    const md = buildMarkdownReport([candidate()], { dataMode: "live" });
+    expect(md).not.toContain("현장 기록:");
+    expect(md).not.toContain("| 현장 기록 |");
+  });
+});
