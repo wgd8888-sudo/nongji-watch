@@ -288,7 +288,7 @@ export function ReportsView() {
           <select
             value={townKeys[0] ?? "all"}
             onChange={(event) => setTownKeys(event.target.value === "all" ? [] : [event.target.value])}
-            title="같은 익면 후보만 묶어 봅니다 — 미확인/전체 건수"
+            title="같은 읍면 후보만 묶어 봅니다 — 미확인/전체 건수"
             className="rounded-lg border border-line bg-panel px-3 py-1.5 text-[12px] text-ink-dim outline-none"
           >
             <option value="all">전체 동선</option>

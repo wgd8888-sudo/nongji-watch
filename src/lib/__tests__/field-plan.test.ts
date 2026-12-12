@@ -149,7 +149,7 @@ describe("현장 상태(미확인 / 체크만 / 방문)", () => {
     expect(
       fieldVisitStateOf(
         note({
-          photos: [{ id: "p1", name: "a.jpg", dataUrl: "data:image/jpeg;base64,/9j/AAAA", takenAt: null }],
+          photos: [{ id: "p1", name: "a.jpg", dataUrl: "data:image/jpeg;base64,/9j/AAAA" }],
         }),
       ),
     ).toBe("visited");

@@ -988,7 +988,7 @@ export function Dashboard() {
               </button>
             ) : null}
             <span className="ml-auto text-[10px] text-ink-faint">
-              같은 익면 후보를 묶었습니다 · 방문 기록은 이 브라우저에만 저장됩니다
+              같은 읍면 후보를 묶었습니다 · 방문 기록은 이 브라우저에만 저장됩니다
             </span>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
