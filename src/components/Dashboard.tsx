@@ -26,6 +26,16 @@ import { FIELD_NOTES_EVENT, hasVisitRecord, readFieldNotes, type FieldNotes } fr
 import { exportFileNameOf, requestExport, saveBlobAsFile } from "@/lib/export-download";
 import { fieldProgressLabel, fieldProgressOf, fieldProgressText, visitBadgeOf } from "@/lib/field-progress";
 import {
+  FIELD_SORT_OPTIONS,
+  matchesTownFilter,
+  sortCandidatesForField,
+  visitPlanChipText,
+  visitPlanGroupTitle,
+  visitPlanGroupsOf,
+  visitPlanSummaryText,
+  type FieldSortMode,
+} from "@/lib/field-plan";
+import {
   NAME_FILTER_OPTIONS,
   candidateSearchText,
   matchesNameFilter,
@@ -76,6 +86,12 @@ export function Dashboard() {
   const [vehicleHighOnly, setVehicleHighOnly] = useState(false);
   /** 현장 방문 기록이 있는 후보만 보기 (기록은 이 브라우저에만 저장됨) */
   const [visitOnly, setVisitOnly] = useState(false);
+  /** 아직 방문 기록이 없는(미확인) 후보만 보기 — 방문 계획용 */
+  const [unvisitedOnly, setUnvisitedOnly] = useState(false);
+  /** 동선(읍면) 필터 — 한 동네만 골라 보기 (`시군구코드:읍면이름`) */
+  const [townFilter, setTownFilter] = useState<string | null>(null);
+  /** 목록 정렬 — 기본 우선순위 / 미확인·고득점 / 점수 높은 순 */
+  const [sortMode, setSortMode] = useState<FieldSortMode>("priority");
   /** 브라우저에 저장된 현장 방문 기록 (드로어에서 저장하면 이벤트로 다시 읽는다) */
   const [fieldNotes, setFieldNotes] = useState<FieldNotes>({});
   const [query, setQuery] = useState("");
@@ -246,29 +262,45 @@ export function Dashboard() {
     });
   }, [candidates, regionFilter, gradeFilter, query]);
 
+  /** 현장 동선(읍면 묶음) — 동선 필터를 적용하기 전 후보 기준으로 센다 */
+  const townGroups = useMemo(() => visitPlanGroupsOf(scoped, fieldNotes), [scoped, fieldNotes]);
+  const townPlanSummary = visitPlanSummaryText(townGroups);
+  /** 동선 필터까지 적용한 지금 화면의 후보 범위 */
+  const townScoped = useMemo(
+    () => (townFilter ? scoped.filter((candidate) => matchesTownFilter(candidate, [townFilter])) : scoped),
+    [scoped, townFilter],
+  );
+
   const nameCounts = useMemo(
     () => ({
-      all: scoped.length,
-      with: scoped.filter((candidate) => matchesNameFilter(candidate, "with")).length,
-      without: scoped.filter((candidate) => matchesNameFilter(candidate, "without")).length,
+      all: townScoped.length,
+      with: townScoped.filter((candidate) => matchesNameFilter(candidate, "with")).length,
+      without: townScoped.filter((candidate) => matchesNameFilter(candidate, "without")).length,
     }),
-    [scoped],
+    [townScoped],
   );
 
   const filtered = useMemo(
     () =>
-      scoped
-        .filter((candidate) => matchesNameFilter(candidate, nameFilter))
-        .filter((candidate) => !vehicleHighOnly || vehicleProfileOf(candidate).tier === "high")
-        .filter((candidate) => !visitOnly || hasVisitRecord(fieldNotes[candidate.id])),
-    [scoped, nameFilter, vehicleHighOnly, visitOnly, fieldNotes],
+      sortCandidatesForField(
+        townScoped
+          .filter((candidate) => matchesNameFilter(candidate, nameFilter))
+          .filter((candidate) => !vehicleHighOnly || vehicleProfileOf(candidate).tier === "high")
+          .filter((candidate) => !visitOnly || hasVisitRecord(fieldNotes[candidate.id]))
+          .filter((candidate) => !unvisitedOnly || !hasVisitRecord(fieldNotes[candidate.id])),
+        fieldNotes,
+        sortMode,
+      ),
+    [townScoped, nameFilter, vehicleHighOnly, visitOnly, unvisitedOnly, fieldNotes, sortMode],
   );
 
   /** 현재 지역·등급·검색 조건 안에서 방문 기록이 있는 후보 수 (필터 버튼 옆 숫자) */
   const visitCount = useMemo(
-    () => scoped.filter((candidate) => hasVisitRecord(fieldNotes[candidate.id])).length,
-    [scoped, fieldNotes],
+    () => townScoped.filter((candidate) => hasVisitRecord(fieldNotes[candidate.id])).length,
+    [townScoped, fieldNotes],
   );
+  /** 같은 범위에서 아직 방문하지 않은 후보 수 (🎯 미확인만 버튼 옆 숫자) */
+  const unvisitedCount = townScoped.length - visitCount;
 
   /** 지금 목록에 보이는 후보 기준의 현장 확인 진행률 (방문·체크·사진) */
   const fieldProgress = useMemo(() => fieldProgressOf(filtered, fieldNotes), [filtered, fieldNotes]);
@@ -380,12 +412,16 @@ export function Dashboard() {
     nameFilter !== "all" ||
     vehicleHighOnly ||
     visitOnly ||
+    unvisitedOnly ||
+    Boolean(townFilter) ||
+    sortMode !== "priority" ||
     Boolean(query.trim());
 
   const reportHref = useMemo(() => {
     const params = new URLSearchParams();
     if (regionFilter.length === 1) params.set("region", regionFilter[0]);
     if (gradeFilter.length === 1) params.set("grade", gradeFilter[0]);
+    if (townFilter) params.set("dong", townFilter);
     if (nameFilter !== "all") params.set("name", nameFilter);
     if (vehicleHighOnly) params.set("vehicle", "high");
     if (visitOnly) {
@@ -393,24 +429,36 @@ export function Dashboard() {
       params.set("visit", "recorded");
       for (const candidate of filtered) params.append("id", candidate.id);
     }
+    if (unvisitedOnly) {
+      // 미확인도 브라우저 기록 기준이므로 지금 목록의 ID를 넘긴다.
+      params.set("visit", "unvisited");
+      for (const candidate of filtered) params.append("id", candidate.id);
+    }
+    if (sortMode !== "priority") params.set("sort", sortMode);
     if (query.trim()) params.set("q", query.trim());
     const qs = params.toString();
     return qs ? `/reports?${qs}` : "/reports";
-  }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, visitOnly, filtered, query]);
+  }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, visitOnly, unvisitedOnly, townFilter, sortMode, filtered, query]);
 
   const exportQuery = useMemo(() => {
     const params = new URLSearchParams();
     if (regionFilter.length > 0) params.set("region", regionFilter.join(","));
     if (gradeFilter.length > 0) params.set("grade", gradeFilter.join(","));
+    if (townFilter) params.set("dong", townFilter);
     if (nameFilter !== "all") params.set("name", nameFilter);
     if (vehicleHighOnly) params.set("vehicle", "high");
     if (visitOnly) {
       params.set("visit", "recorded");
       for (const candidate of filtered) params.append("id", candidate.id);
     }
+    if (unvisitedOnly) {
+      params.set("visit", "unvisited");
+      for (const candidate of filtered) params.append("id", candidate.id);
+    }
+    if (sortMode !== "priority") params.set("sort", sortMode);
     if (query.trim()) params.set("q", query.trim());
     return params.toString();
-  }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, visitOnly, filtered, query]);
+  }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, visitOnly, unvisitedOnly, townFilter, sortMode, filtered, query]);
 
   /** 지금 목록에 기록(체크 포함)이 있는 후보 수 — CSV에 함께 담기는 건수 */
   const fieldRecordCount = useMemo(
@@ -749,7 +797,10 @@ export function Dashboard() {
             <span className="text-[11px] font-medium text-ink-faint">현장</span>
             <button
               type="button"
-              onClick={() => setVisitOnly((prev) => !prev)}
+              onClick={() => {
+                setUnvisitedOnly(false);
+                setVisitOnly((prev) => !prev);
+              }}
               title="이 브라우저에 방문일·주차·메모를 남긴 후보만 봅니다 (체크만 한 기록은 제외)"
               className={`rounded-full border px-3 py-1 text-[11.5px] transition-colors ${
                 visitOnly
@@ -760,9 +811,41 @@ export function Dashboard() {
               📝 방문 기록 있음만
               <span className="ml-1.5 text-[10.5px] opacity-70">{visitCount}</span>
             </button>
-            {visitCount > 0 && !visitOnly ? (
+            <button
+              type="button"
+              onClick={() => {
+                setVisitOnly(false);
+                setUnvisitedOnly((prev) => !prev);
+              }}
+              title="아직 현장에 가지 않은 후보만 봅니다 — 방문 계획을 세울 때 함께 쓰세요 (체크만 한 후보도 미확인에 포함)"
+              className={`rounded-full border px-3 py-1 text-[11.5px] transition-colors ${
+                unvisitedOnly
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                  : "border-line text-ink-faint hover:text-ink-dim"
+              }`}
+            >
+              🎯 미확인만
+              <span className="ml-1.5 text-[10.5px] opacity-70">{unvisitedCount}</span>
+            </button>
+            {visitCount > 0 && !visitOnly && !unvisitedOnly ? (
               <span className="text-[10px] text-ink-faint">방문 기록은 이 브라우저에만 저장됩니다</span>
             ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-medium text-ink-faint">정렬</span>
+            <select
+              value={sortMode}
+              onChange={(event) => setSortMode(event.target.value as FieldSortMode)}
+              title={FIELD_SORT_OPTIONS.find((option) => option.value === sortMode)?.hint}
+              className="rounded-lg border border-line bg-canvas/60 px-2.5 py-1 text-[11.5px] text-ink-dim outline-none focus:border-emerald-500/40"
+            >
+              {FIELD_SORT_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="ml-auto flex items-center gap-2">
@@ -772,7 +855,15 @@ export function Dashboard() {
               placeholder="상호 · 주소 · PNU 검색"
               className="w-56 rounded-lg border border-line bg-canvas/60 px-3 py-1.5 text-[12px] text-ink outline-none placeholder:text-ink-faint focus:border-emerald-500/40"
             />
-            {(regionFilter.length > 0 || gradeFilter.length > 0 || nameFilter !== "all" || vehicleHighOnly || visitOnly || query) ? (
+            {(regionFilter.length > 0 ||
+              gradeFilter.length > 0 ||
+              nameFilter !== "all" ||
+              vehicleHighOnly ||
+              visitOnly ||
+              unvisitedOnly ||
+              Boolean(townFilter) ||
+              sortMode !== "priority" ||
+              query) ? (
               <button
                 type="button"
                 onClick={() => {
@@ -781,6 +872,9 @@ export function Dashboard() {
                   setNameFilter("all");
                   setVehicleHighOnly(false);
                   setVisitOnly(false);
+                  setUnvisitedOnly(false);
+                  setTownFilter(null);
+                  setSortMode("priority");
                   setQuery("");
                 }}
                 className="text-[11px] text-ink-faint underline-offset-2 hover:text-ink-dim hover:underline"
@@ -878,6 +972,66 @@ export function Dashboard() {
 
         {runNote ? <p className="mt-3 text-[11.5px] text-ink-dim">{runNote}</p> : null}
       </div>
+
+      {townGroups.length > 1 ? (
+        <div className="panel px-4 py-3 lg:px-5">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="text-[10.5px] font-medium text-ink-faint">방문 동선</span>
+            <span className="text-[10px] text-ink-dim">{townPlanSummary}</span>
+            {townFilter ? (
+              <button
+                type="button"
+                onClick={() => setTownFilter(null)}
+                className="rounded-full border border-line px-2 py-0.5 text-[10px] text-ink-faint hover:text-ink-dim"
+              >
+                동선 전체 보기
+              </button>
+            ) : null}
+            <span className="ml-auto text-[10px] text-ink-faint">
+              같은 익면 후보를 묶었습니다 · 방문 기록은 이 브라우저에만 저장됩니다
+            </span>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setTownFilter(null)}
+              title="지역 안의 모든 후보를 봅니다"
+              className={`rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
+                townFilter
+                  ? "border-line text-ink-faint hover:text-ink-dim"
+                  : "border-sky-500/40 bg-sky-500/10 text-sky-300"
+              }`}
+            >
+              전체
+              <span className="ml-1.5 text-[10px] opacity-70">{scoped.length}</span>
+            </button>
+            {townGroups.map((group) => {
+              const active = townFilter === group.key;
+              const done = group.unvisited === 0;
+              return (
+                <button
+                  key={`town-${group.key}`}
+                  type="button"
+                  onClick={() => setTownFilter(active ? null : group.key)}
+                  title={`${visitPlanGroupTitle(group)} — 누르면 이 읍면의 후보만 표시합니다`}
+                  className={`rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
+                    active
+                      ? "border-sky-500/50 bg-sky-500/15 text-sky-200"
+                      : done
+                        ? "border-emerald-500/25 text-emerald-300/70 hover:text-emerald-200"
+                        : group.unvisited >= 3
+                          ? "border-amber-500/30 text-amber-300/80 hover:text-amber-200"
+                          : "border-line text-ink-faint hover:text-ink-dim"
+                  }`}
+                >
+                  {group.label}
+                  <span className="ml-1.5 text-[10px] opacity-80">{visitPlanChipText(group)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
 
       <div className="panel overflow-hidden">
         {!loading && !error && fieldProgressSummary ? (
@@ -1094,6 +1248,9 @@ export function Dashboard() {
         점수는 지도 장소 매칭 20 · 대지 대비 연면적 밀도 20 · 인접 전·답·과 필지 수 25 · 전(밭) 포함 20 · 대지
         여유(건폐율·주차 수용 여력) 15의 합산입니다(산식 v2, 100점). 건폐율이 높아 대지 안에 차를 세울 자리가 적을수록
         가점이 커집니다 — 여유가 넓은데 차량이 넘치는 경우는 드로어에서 따로 짚어 줍니다.
+        <b className="text-ink-dim"> 방문 동선</b>은 주소의 읍면으로 후보를 묶어 미확인이 많은 곳부터 보여 주고,
+        정렬을 <b className="text-ink-dim">미확인 · 고득점</b>으로 바꾸면 아직 가지 않은 후보가 점수 높은 순으로 먼저 나옵니다
+        (체크만 한 후보도 미확인에 포함).
         기본 순서는 <b className="text-ink-dim">실영업 검증 + 차량유입 높은 업종(카페·음식점·마트·캠핑·세차·자재·물류)
         → 검증된 일반 업종 → 수동 확인</b>이며, 같은 단계끼리는 점수에 차량유입 가중(높음 +20 · 보통 +8)을 더한
         정렬 지수 · 점수 · 인접 필지 순으로 비교합니다. 인접 농지는 {landSourceLabel ?? "소스"} 기준이며, 판독되지 않은

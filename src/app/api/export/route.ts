@@ -4,6 +4,7 @@ import { buildCsv, csvFileName, csvIncludesFieldRecords } from "@/lib/report/csv
 import { buildMarkdownReport, markdownFileName } from "@/lib/report/markdown";
 import { todayISO } from "@/lib/config/options";
 import { parseFieldRecords, type FieldRecordMap } from "@/lib/field-export";
+import { sortCandidatesForExport } from "@/lib/field-plan";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -27,7 +28,9 @@ async function buildExport(request: Request, fieldRecords: FieldRecordMap): Prom
 
   const store = createStore();
   const all = await store.list();
-  const candidates = filterCandidates(all, filter);
+  // 화면에서 고른 정렬(미확인·고득점 / 점수 높은 순)을 파일에도 그대로 적용한다.
+  const filtered = filterCandidates(all, filter);
+  const candidates = sortCandidatesForExport(filtered, filter.sort ?? "priority", fieldRecords);
   const filters = describeCandidateFilter(filter);
 
   // 현장 기록이 실제로 이 목록에 걸릴 때만 형식(열·머리말·파일명)을 바꾼다.

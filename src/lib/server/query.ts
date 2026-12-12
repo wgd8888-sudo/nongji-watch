@@ -4,6 +4,14 @@ import { NAME_FILTER_LABEL, candidateSearchText, matchesNameFilter, parseNameFil
 import { vehicleProfileOf } from "../priority";
 import { regionLabel } from "../config/regions";
 import type { DataStatus } from "../types";
+import {
+  fieldSortLabelOf,
+  parseFieldSortMode,
+  townFileNameTag,
+  townKeyOf,
+  townLabelOfKey,
+  type FieldSortMode,
+} from "../field-plan";
 
 export interface CandidateFilter {
   regions?: string[];
@@ -16,8 +24,15 @@ export interface CandidateFilter {
   name?: NameFilter;
   /** 차량유입 필터: high = 🚗 차량유입 높음만 */
   vehicle?: "high";
-  /** 브라우저에 저장된 방문 기록 기준 선택 — id 목록과 함께 왔을 때만 표기에 쓴다 */
-  visit?: "recorded";
+  /**
+   * 브라우저에 저장된 방문 기록 기준 선택 — id 목록과 함께 왔을 때만 표기에 쓴다.
+   * recorded = 📝 방문 기록 있음만 · unvisited = 🎯 미확인만(방문 기록 없는 후보)
+   */
+  visit?: "recorded" | "unvisited";
+  /** 동선(읍면) 필터 — `시군구코드:읍면이름` 키 목록 */
+  towns?: string[];
+  /** 목록 정렬 — priority(기본) · unvisited(미확인·고득점) · score(점수 높은 순) */
+  sort?: FieldSortMode;
 }
 
 export function parseFilter(searchParams: URLSearchParams): CandidateFilter {
@@ -32,6 +47,11 @@ export function parseFilter(searchParams: URLSearchParams): CandidateFilter {
   const name = parseNameFilter(searchParams.get("name"));
   const vehicleRaw = (searchParams.get("vehicle") ?? "").trim().toLowerCase();
   const visitRaw = (searchParams.get("visit") ?? "").trim().toLowerCase();
+  const visit =
+    visitRaw === "recorded" ? "recorded" : visitRaw === "unvisited" ? "unvisited" : undefined;
+  const towns = list("dong");
+  const sortRaw = searchParams.get("sort");
+  const sort = sortRaw === null || !sortRaw.trim() ? undefined : parseFieldSortMode(sortRaw);
 
   return {
     regions: list("region"),
@@ -42,7 +62,9 @@ export function parseFilter(searchParams: URLSearchParams): CandidateFilter {
     ids: list("id"),
     name,
     vehicle: vehicleRaw === "high" ? "high" : undefined,
-    visit: visitRaw === "recorded" ? "recorded" : undefined,
+    visit,
+    towns,
+    sort,
   };
 }
 
@@ -61,6 +83,9 @@ export function filterCandidates(candidates: Candidate[], filter: CandidateFilte
       return false;
     }
     if (filter.vehicle === "high" && vehicleProfileOf(candidate).tier !== "high") {
+      return false;
+    }
+    if (filter.towns && filter.towns.length > 0 && !filter.towns.includes(townKeyOf(candidate))) {
       return false;
     }
     if (filter.minScore !== undefined && candidate.score.score < filter.minScore) {
@@ -97,13 +122,23 @@ export function describeCandidateFilter(filter: CandidateFilter): string[] {
       `지도검증 ${filter.statuses.map((status) => DATA_STATUS_LABEL[status as DataStatus] ?? status).join("·")}`,
     );
   }
+  if (filter.towns && filter.towns.length > 0) {
+    parts.push(`동선 ${filter.towns.map((key) => townLabelOfKey(key)).join("·")}`);
+  }
   if (filter.name && filter.name !== "all") parts.push(`상호 ${NAME_FILTER_LABEL[filter.name]}`);
   if (filter.minScore !== undefined) parts.push(`최소 ${filter.minScore}점`);
   if (filter.query) parts.push(`검색 "${filter.query}"`);
   if (filter.ids && filter.ids.length > 0) {
     // 방문 기록은 브라우저에만 있으므로 화면이 넘긴 ID 목록이 곲 그 목록이다.
-    parts.push(filter.visit === "recorded" ? `📝 방문 기록 있음만 (${filter.ids.length}건)` : `선택 ${filter.ids.length}건`);
+    parts.push(
+      filter.visit === "recorded"
+        ? `📝 방문 기록 있음만 (${filter.ids.length}건)`
+        : filter.visit === "unvisited"
+          ? `🎯 미확인만 (${filter.ids.length}건)`
+          : `선택 ${filter.ids.length}건`,
+    );
   }
+  if (filter.sort && filter.sort !== "priority") parts.push(`정렬 ${fieldSortLabelOf(filter.sort)}`);
   return parts;
 }
 
@@ -115,7 +150,9 @@ export function fileNameTagOf(filter: CandidateFilter): string | null {
     const label = GRADE_LABEL[filter.grades[0] as keyof typeof GRADE_LABEL];
     if (label) tags.push(label.replace(/\s+/g, ""));
   }
+  if (filter.towns && filter.towns.length === 1) tags.push(townFileNameTag(townLabelOfKey(filter.towns[0])));
   if (filter.name && filter.name !== "all") tags.push(filter.name === "with" ? "상호있음" : "상호없음");
   if (filter.visit === "recorded" && filter.ids && filter.ids.length > 0) tags.push("방문기록");
+  if (filter.visit === "unvisited" && filter.ids && filter.ids.length > 0) tags.push("미확인");
   return tags.length > 0 ? tags.join("_") : null;
 }

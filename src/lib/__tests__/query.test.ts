@@ -168,4 +168,54 @@ describe("후보 필터 쿼리", () => {
     expect(describeCandidateFilter({ visit: "recorded" })).toEqual([]);
     expect(parseFilter(new URLSearchParams("")).visit).toBeUndefined();
   });
+
+  it("미확인만(visit=unvisited + id)도 같은 방식으로 받는다", () => {
+    const params = new URLSearchParams();
+    params.append("visit", "unvisited");
+    params.append("id", "a");
+    const filter = parseFilter(params);
+    expect(filter.visit).toBe("unvisited");
+    expect(describeCandidateFilter(filter)).toEqual(["🎯 미확인만 (1건)"]);
+    expect(fileNameTagOf(filter)).toBe("미확인");
+    expect(parseFilter(new URLSearchParams("visit=other")).visit).toBeUndefined();
+  });
+
+  it("동선(dong) 필터를 해석해 같은 읍면만 남긴다", () => {
+    // 후보의 주소에는 읍면이 있고 법정동명은 리 이름만 온다 — 주소에서 읍면을 찾아 묶는다.
+    const deoksan = candidate({
+      id: "deoksan",
+      legalDongName: "용몽리",
+      legalDongCode: "4375025330",
+      address: "충청북도 진천군 덕산읍 용몽리 379번지",
+    });
+    const jincheon = candidate({
+      id: "jincheon",
+      legalDongName: "읍내리",
+      legalDongCode: "4375025024",
+      address: "충청북도 진천군 진천읍 읍내리 324-1번지",
+    });
+
+    const filter = parseFilter(new URLSearchParams("dong=43750:덕산읍"));
+    expect(filter.towns).toEqual(["43750:덕산읍"]);
+    expect(filterCandidates([deoksan, jincheon], filter).map((c) => c.id)).toEqual(["deoksan"]);
+    expect(filterCandidates([deoksan, jincheon], {})).toHaveLength(2);
+
+    // 여러 동선을 콤마로 넘길 수 있다.
+    const both = parseFilter(new URLSearchParams("dong=43750:덕산읍,43750:진천읍"));
+    expect(both.towns).toEqual(["43750:덕산읍", "43750:진천읍"]);
+    expect(filterCandidates([deoksan, jincheon], both)).toHaveLength(2);
+
+    expect(describeCandidateFilter({ towns: ["43750:덕산읍"] })).toEqual(["동선 덕산읍"]);
+    expect(fileNameTagOf({ towns: ["43750:덕산읍"] })).toBe("덕산읍");
+    expect(fileNameTagOf({ towns: ["43750:덕산읍", "43750:진천읍"] })).toBeNull();
+  });
+
+  it("정렬(sort) 파라미터를 읽고 표기한다", () => {
+    expect(parseFilter(new URLSearchParams("sort=unvisited")).sort).toBe("unvisited");
+    expect(parseFilter(new URLSearchParams("sort=score")).sort).toBe("score");
+    expect(parseFilter(new URLSearchParams("sort=???")).sort).toBe("priority");
+    expect(parseFilter(new URLSearchParams("")).sort).toBeUndefined();
+    expect(describeCandidateFilter({ sort: "priority" })).toEqual([]);
+    expect(describeCandidateFilter({ sort: "unvisited" })).toEqual(["정렬 미확인 · 고득점"]);
+  });
 });
