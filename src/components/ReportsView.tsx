@@ -27,6 +27,13 @@ import {
   type FieldSortMode,
 } from "@/lib/field-plan";
 import {
+  ADJACENT_FILTER_OPTIONS,
+  adjacentFilterLabelOf,
+  matchesAdjacentFilter,
+  parseAdjacentFilter,
+  type AdjacentFilter,
+} from "@/lib/adjacent-risk";
+import {
   PRIORITY_GROUP_ORDER_NOTE,
   priorityReasonOf,
   vehicleProfileOf,
@@ -57,6 +64,8 @@ export function ReportsView() {
   const [townKeys, setTownKeys] = useState<string[]>([]);
   /** 대시보드에서 고른 정렬 */
   const [sortMode, setSortMode] = useState<FieldSortMode>("priority");
+  /** 인접 농지 정황 필터 (전 인접 / 경계 10m 이내 / 대규모 필지) */
+  const [adjacent, setAdjacent] = useState<AdjacentFilter | null>(null);
   const [query, setQuery] = useState("");
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
   const [dataMode, setDataMode] = useState<DataMode | null>(null);
@@ -113,6 +122,7 @@ export function ReportsView() {
     const nameParam = params.get("name");
     if (nameParam === "with" || nameParam === "without") setName(nameParam);
     if (params.get("vehicle") === "high") setVehicleHighOnly(true);
+    setAdjacent(parseAdjacentFilter(params.get("adjacent")));
     if (params.get("visit") === "recorded") setVisitOnly(true);
     if (params.get("visit") === "unvisited") setUnvisitedOnly(true);
     const dongParams = params
@@ -153,6 +163,7 @@ export function ReportsView() {
           if (region !== "all" && candidate.sigunguCode !== region) return false;
           if (!matchesNameFilter(candidate, name)) return false;
           if (vehicleHighOnly && vehicleProfileOf(candidate).tier !== "high") return false;
+          if (adjacent && !matchesAdjacentFilter(candidate, adjacent)) return false;
           if (ids.length > 0 && !ids.includes(candidate.id)) return false;
           if (townKeys.length > 0 && !matchesTownFilter(candidate, townKeys)) return false;
           if (visitOnly && !hasVisitRecord(fieldNotes[candidate.id])) return false;
@@ -163,7 +174,7 @@ export function ReportsView() {
         fieldNotes,
         sortMode,
       ),
-    [candidates, grade, region, name, vehicleHighOnly, ids, townKeys, visitOnly, unvisitedOnly, fieldNotes, sortMode, query],
+    [candidates, grade, region, name, vehicleHighOnly, adjacent, ids, townKeys, visitOnly, unvisitedOnly, fieldNotes, sortMode, query],
   );
 
   /** 지금 목록에 기록(체크 포함)이 있는 후보 수 — 내보내기에 함께 담기는 건수 */
@@ -185,6 +196,7 @@ export function ReportsView() {
     if (townKeys.length > 0) params.set("dong", townKeys.join(","));
     if (name !== "all") params.set("name", name);
     if (vehicleHighOnly) params.set("vehicle", "high");
+    if (adjacent) params.set("adjacent", adjacent);
     if (visitOnly) params.set("visit", "recorded");
     if (unvisitedOnly) params.set("visit", "unvisited");
     if (ids.length > 0) for (const id of ids) params.append("id", id);
@@ -192,12 +204,14 @@ export function ReportsView() {
     if (query.trim()) params.set("q", query.trim());
     if (dataMode) params.set("dataMode", dataMode);
     return params.toString();
-  }, [grade, region, townKeys, name, vehicleHighOnly, visitOnly, unvisitedOnly, ids, sortMode, query, dataMode]);
+  }, [grade, region, townKeys, name, vehicleHighOnly, adjacent, visitOnly, unvisitedOnly, ids, sortMode, query, dataMode]);
 
   /** 리포트 머리말·화면에 보여 줄 현재 필터 */
   const filterLabels = useMemo(() => {
     const labels: string[] = [];
     if (vehicleHighOnly) labels.push("🚗 차량유입 높음만");
+    const adjacentLabel = adjacentFilterLabelOf(adjacent);
+    if (adjacentLabel) labels.push(`인접 ${adjacentLabel}`);
     if (visitOnly) labels.push(`📝 방문 기록 있음만 (${ids.length}건)`);
     if (unvisitedOnly) labels.push(`🎯 미확인만 (${ids.length}건)`);
     if (grade !== "all") labels.push(GRADE_LABEL[grade as "high" | "medium" | "low"]);
@@ -207,7 +221,7 @@ export function ReportsView() {
     if (sortMode !== "priority") labels.push(`정렬 ${FIELD_SORT_OPTIONS.find((option) => option.value === sortMode)?.label ?? sortMode}`);
     if (query.trim()) labels.push(`검색 "${query.trim()}"`);
     return labels;
-  }, [vehicleHighOnly, visitOnly, unvisitedOnly, ids, grade, region, townKeys, name, sortMode, query, regions]);
+  }, [vehicleHighOnly, adjacent, visitOnly, unvisitedOnly, ids, grade, region, townKeys, name, sortMode, query, regions]);
 
   const buildMarkdown = useCallback(async (): Promise<string> => {
     const { response } = await requestExport("md", queryString, {
@@ -318,6 +332,19 @@ export function ReportsView() {
             <option value="all">전체 상호</option>
             <option value="with">상호 있음만</option>
             <option value="without">상호 없음만</option>
+          </select>
+          <select
+            value={adjacent ?? "all"}
+            onChange={(event) => setAdjacent(parseAdjacentFilter(event.target.value))}
+            title="인접 필지의 지목·거리·면적으로 좁혀 봅니다 — 전(밭) 인접 / 경계 10m 이내 / 대규모 1,000㎡↑"
+            className="rounded-lg border border-line bg-panel px-3 py-1.5 text-[12px] text-ink-dim outline-none"
+          >
+            <option value="all">전체 인접</option>
+            {ADJACENT_FILTER_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
           <button
             type="button"

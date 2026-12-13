@@ -49,6 +49,7 @@ import {
   type FieldNotes,
 } from "@/lib/field-notes";
 import { PRIORITY_GROUP_LABEL, priorityGroupOf, priorityIndexOf, priorityReasonOf, vehicleProfileOf } from "@/lib/priority";
+import { adjacentProfileOf, adjacentProfileText, adjacentProfileTitle, adjacentRiskText } from "@/lib/adjacent-risk";
 
 export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate | null; onClose: () => void }) {
   /** 후보 ID별 현장 방문 기록 (체크·방문일·주차·메모) — 브라우저 localStorage에 자동 저장 */
@@ -540,6 +541,22 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                   ) : null}
                   {candidate.landSource ? <span>{LAND_SOURCE_LABEL[candidate.landSource]}</span> : null}
                 </div>
+                {(() => {
+                  const profile = adjacentProfileOf(candidate);
+                  const risk = adjacentRiskText(profile);
+                  if (!risk) return null;
+                  return (
+                    <p
+                      title={adjacentProfileTitle(profile)}
+                      className="mb-2 rounded-lg border border-orange-500/25 bg-orange-500/[0.05] px-3 py-2 text-[11.5px] text-orange-200/90"
+                    >
+                      <b className="font-semibold">위험 정황</b> — {risk}
+                      <span className="ml-1 text-orange-200/60">
+                        ({adjacentProfileText(profile)})
+                      </span>
+                    </p>
+                  );
+                })()}
                 <div className="overflow-hidden rounded-xl border border-line-soft">
                   <table className="w-full text-[11.5px]">
                     <thead className="bg-white/[0.03] text-ink-faint">

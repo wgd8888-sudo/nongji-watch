@@ -218,4 +218,54 @@ describe("후보 필터 쿼리", () => {
     expect(describeCandidateFilter({ sort: "priority" })).toEqual([]);
     expect(describeCandidateFilter({ sort: "unvisited" })).toEqual(["정렬 미확인 · 고득점"]);
   });
+
+  it("인접 농지 정황(adjacent) 필터를 해석하고 적용한다", () => {
+    const jeonNear = candidate({
+      id: "jeon-near",
+      farmlands: [
+        {
+          pnu: "4375025330101060002",
+          legalDongCode: "4375025330",
+          legalDongName: "용몽리",
+          jibun: "106-2",
+          jimok: "전",
+          areaM2: 1600,
+          distanceM: 4,
+          sourceStatus: "verified",
+        },
+      ],
+    });
+    const dapFar = candidate({
+      id: "dap-far",
+      farmlands: [
+        {
+          pnu: "4375025330101070001",
+          legalDongCode: "4375025330",
+          legalDongName: "용몽리",
+          jibun: "107-1",
+          jimok: "답",
+          areaM2: 400,
+          distanceM: 22,
+          sourceStatus: "verified",
+        },
+      ],
+    });
+
+    expect(parseFilter(new URLSearchParams("adjacent=jeon")).adjacent).toBe("jeon");
+    expect(parseFilter(new URLSearchParams("adjacent=near")).adjacent).toBe("near");
+    expect(parseFilter(new URLSearchParams("adjacent=large")).adjacent).toBe("large");
+    expect(parseFilter(new URLSearchParams("adjacent=all")).adjacent).toBeUndefined();
+    expect(parseFilter(new URLSearchParams("")).adjacent).toBeUndefined();
+
+    expect(filterCandidates([jeonNear, dapFar], { adjacent: "jeon" }).map((c) => c.id)).toEqual(["jeon-near"]);
+    expect(filterCandidates([jeonNear, dapFar], { adjacent: "near" }).map((c) => c.id)).toEqual(["jeon-near"]);
+    expect(filterCandidates([jeonNear, dapFar], { adjacent: "large" }).map((c) => c.id)).toEqual(["jeon-near"]);
+    expect(filterCandidates([jeonNear, dapFar], {})).toHaveLength(2);
+
+    expect(describeCandidateFilter({ adjacent: "jeon" })).toEqual(["인접 전(밭)"]);
+    expect(describeCandidateFilter({ adjacent: "near" })).toEqual(["인접 경계 10m 이내"]);
+    expect(fileNameTagOf({ adjacent: "jeon" })).toBe("전인접");
+    expect(fileNameTagOf({ adjacent: "large" })).toBe("대규모");
+    expect(fileNameTagOf({ adjacent: "near", towns: ["43750:덕산읍"] })).toBe("덕산읍_경계10m");
+  });
 });

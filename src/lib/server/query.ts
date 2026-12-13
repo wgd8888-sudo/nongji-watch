@@ -12,6 +12,13 @@ import {
   townLabelOfKey,
   type FieldSortMode,
 } from "../field-plan";
+import {
+  adjacentFilterLabelOf,
+  adjacentFilterTagOf,
+  matchesAdjacentFilter,
+  parseAdjacentFilter,
+  type AdjacentFilter,
+} from "../adjacent-risk";
 
 export interface CandidateFilter {
   regions?: string[];
@@ -33,6 +40,8 @@ export interface CandidateFilter {
   towns?: string[];
   /** 목록 정렬 — priority(기본) · unvisited(미확인·고득점) · score(점수 높은 순) */
   sort?: FieldSortMode;
+  /** 인접 농지 정황 필터 — jeon(전 인접) · near(경계 10m 이내) · large(대규모 1,000㎡↑) */
+  adjacent?: AdjacentFilter;
 }
 
 export function parseFilter(searchParams: URLSearchParams): CandidateFilter {
@@ -52,6 +61,7 @@ export function parseFilter(searchParams: URLSearchParams): CandidateFilter {
   const towns = list("dong");
   const sortRaw = searchParams.get("sort");
   const sort = sortRaw === null || !sortRaw.trim() ? undefined : parseFieldSortMode(sortRaw);
+  const adjacent = parseAdjacentFilter(searchParams.get("adjacent"));
 
   return {
     regions: list("region"),
@@ -65,6 +75,7 @@ export function parseFilter(searchParams: URLSearchParams): CandidateFilter {
     visit,
     towns,
     sort,
+    adjacent: adjacent ?? undefined,
   };
 }
 
@@ -86,6 +97,9 @@ export function filterCandidates(candidates: Candidate[], filter: CandidateFilte
       return false;
     }
     if (filter.towns && filter.towns.length > 0 && !filter.towns.includes(townKeyOf(candidate))) {
+      return false;
+    }
+    if (filter.adjacent && !matchesAdjacentFilter(candidate, filter.adjacent)) {
       return false;
     }
     if (filter.minScore !== undefined && candidate.score.score < filter.minScore) {
@@ -125,6 +139,10 @@ export function describeCandidateFilter(filter: CandidateFilter): string[] {
   if (filter.towns && filter.towns.length > 0) {
     parts.push(`동선 ${filter.towns.map((key) => townLabelOfKey(key)).join("·")}`);
   }
+  if (filter.adjacent) {
+    const label = adjacentFilterLabelOf(filter.adjacent);
+    if (label) parts.push(`인접 ${label}`);
+  }
   if (filter.name && filter.name !== "all") parts.push(`상호 ${NAME_FILTER_LABEL[filter.name]}`);
   if (filter.minScore !== undefined) parts.push(`최소 ${filter.minScore}점`);
   if (filter.query) parts.push(`검색 "${filter.query}"`);
@@ -151,6 +169,8 @@ export function fileNameTagOf(filter: CandidateFilter): string | null {
     if (label) tags.push(label.replace(/\s+/g, ""));
   }
   if (filter.towns && filter.towns.length === 1) tags.push(townFileNameTag(townLabelOfKey(filter.towns[0])));
+  const adjacentTag = adjacentFilterTagOf(filter.adjacent);
+  if (adjacentTag) tags.push(adjacentTag);
   if (filter.name && filter.name !== "all") tags.push(filter.name === "with" ? "상호있음" : "상호없음");
   if (filter.visit === "recorded" && filter.ids && filter.ids.length > 0) tags.push("방문기록");
   if (filter.visit === "unvisited" && filter.ids && filter.ids.length > 0) tags.push("미확인");

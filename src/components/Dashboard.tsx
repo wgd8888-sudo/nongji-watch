@@ -26,6 +26,16 @@ import { FIELD_NOTES_EVENT, hasVisitRecord, readFieldNotes, type FieldNotes } fr
 import { exportFileNameOf, requestExport, saveBlobAsFile } from "@/lib/export-download";
 import { fieldProgressLabel, fieldProgressOf, fieldProgressText, visitBadgeOf } from "@/lib/field-progress";
 import {
+  ADJACENT_FILTER_OPTIONS,
+  adjacentFilterCounts,
+  adjacentProfileOf,
+  adjacentProfileText,
+  adjacentProfileTitle,
+  adjacentRiskText,
+  matchesAdjacentFilter,
+  type AdjacentFilter,
+} from "@/lib/adjacent-risk";
+import {
   FIELD_SORT_OPTIONS,
   matchesTownFilter,
   sortCandidatesForField,
@@ -90,6 +100,8 @@ export function Dashboard() {
   const [unvisitedOnly, setUnvisitedOnly] = useState(false);
   /** 동선(읍면) 필터 — 한 동네만 골라 보기 (`시군구코드:읍면이름`) */
   const [townFilter, setTownFilter] = useState<string | null>(null);
+  /** 인접 농지 정황 필터 — 전 인접 / 경계 10m 이내 / 대규모 필지 */
+  const [adjacentFilter, setAdjacentFilter] = useState<AdjacentFilter | null>(null);
   /** 목록 정렬 — 기본 우선순위 / 미확인·고득점 / 점수 높은 순 */
   const [sortMode, setSortMode] = useState<FieldSortMode>("priority");
   /** 브라우저에 저장된 현장 방문 기록 (드로어에서 저장하면 이벤트로 다시 읽는다) */
@@ -286,13 +298,17 @@ export function Dashboard() {
         townScoped
           .filter((candidate) => matchesNameFilter(candidate, nameFilter))
           .filter((candidate) => !vehicleHighOnly || vehicleProfileOf(candidate).tier === "high")
+          .filter((candidate) => !adjacentFilter || matchesAdjacentFilter(candidate, adjacentFilter))
           .filter((candidate) => !visitOnly || hasVisitRecord(fieldNotes[candidate.id]))
           .filter((candidate) => !unvisitedOnly || !hasVisitRecord(fieldNotes[candidate.id])),
         fieldNotes,
         sortMode,
       ),
-    [townScoped, nameFilter, vehicleHighOnly, visitOnly, unvisitedOnly, fieldNotes, sortMode],
+    [townScoped, nameFilter, vehicleHighOnly, adjacentFilter, visitOnly, unvisitedOnly, fieldNotes, sortMode],
   );
+
+  /** 인접 정황 필터별 후보 수 (지역·등급·동선 조건 안에서) */
+  const adjacentCounts = useMemo(() => adjacentFilterCounts(townScoped), [townScoped]);
 
   /** 현재 지역·등급·검색 조건 안에서 방문 기록이 있는 후보 수 (필터 버튼 옆 숫자) */
   const visitCount = useMemo(
@@ -411,6 +427,7 @@ export function Dashboard() {
     gradeFilter.length > 0 ||
     nameFilter !== "all" ||
     vehicleHighOnly ||
+    Boolean(adjacentFilter) ||
     visitOnly ||
     unvisitedOnly ||
     Boolean(townFilter) ||
@@ -424,6 +441,7 @@ export function Dashboard() {
     if (townFilter) params.set("dong", townFilter);
     if (nameFilter !== "all") params.set("name", nameFilter);
     if (vehicleHighOnly) params.set("vehicle", "high");
+    if (adjacentFilter) params.set("adjacent", adjacentFilter);
     if (visitOnly) {
       // 방문 기록은 브라우저에만 있으므로, 지금 보이는 후보 ID를 그대로 넘겨 같은 목록을 연다.
       params.set("visit", "recorded");
@@ -438,7 +456,7 @@ export function Dashboard() {
     if (query.trim()) params.set("q", query.trim());
     const qs = params.toString();
     return qs ? `/reports?${qs}` : "/reports";
-  }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, visitOnly, unvisitedOnly, townFilter, sortMode, filtered, query]);
+  }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, adjacentFilter, visitOnly, unvisitedOnly, townFilter, sortMode, filtered, query]);
 
   const exportQuery = useMemo(() => {
     const params = new URLSearchParams();
@@ -447,6 +465,7 @@ export function Dashboard() {
     if (townFilter) params.set("dong", townFilter);
     if (nameFilter !== "all") params.set("name", nameFilter);
     if (vehicleHighOnly) params.set("vehicle", "high");
+    if (adjacentFilter) params.set("adjacent", adjacentFilter);
     if (visitOnly) {
       params.set("visit", "recorded");
       for (const candidate of filtered) params.append("id", candidate.id);
@@ -458,7 +477,7 @@ export function Dashboard() {
     if (sortMode !== "priority") params.set("sort", sortMode);
     if (query.trim()) params.set("q", query.trim());
     return params.toString();
-  }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, visitOnly, unvisitedOnly, townFilter, sortMode, filtered, query]);
+  }, [regionFilter, gradeFilter, nameFilter, vehicleHighOnly, adjacentFilter, visitOnly, unvisitedOnly, townFilter, sortMode, filtered, query]);
 
   /** 지금 목록에 기록(체크 포함)이 있는 후보 수 — CSV에 함께 담기는 건수 */
   const fieldRecordCount = useMemo(
@@ -794,6 +813,29 @@ export function Dashboard() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-medium text-ink-faint">인접</span>
+            {ADJACENT_FILTER_OPTIONS.map((option) => {
+              const active = adjacentFilter === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => setAdjacentFilter(active ? null : option.value)}
+                  title={`${option.hint} (다시 누르면 해제 — 한 번에 하나만 고를 수 있습니다)`}
+                  className={`rounded-full border px-3 py-1 text-[11.5px] transition-colors ${
+                    active
+                      ? "border-orange-500/45 bg-orange-500/10 text-orange-300"
+                      : "border-line text-ink-faint hover:text-ink-dim"
+                  }`}
+                >
+                  {option.label}
+                  <span className="ml-1.5 text-[10.5px] opacity-70">{adjacentCounts[option.value]}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-medium text-ink-faint">현장</span>
             <button
               type="button"
@@ -859,6 +901,7 @@ export function Dashboard() {
               gradeFilter.length > 0 ||
               nameFilter !== "all" ||
               vehicleHighOnly ||
+              Boolean(adjacentFilter) ||
               visitOnly ||
               unvisitedOnly ||
               Boolean(townFilter) ||
@@ -871,6 +914,7 @@ export function Dashboard() {
                   setGradeFilter([]);
                   setNameFilter("all");
                   setVehicleHighOnly(false);
+                  setAdjacentFilter(null);
                   setVisitOnly(false);
                   setUnvisitedOnly(false);
                   setTownFilter(null);
@@ -1221,11 +1265,26 @@ export function Dashboard() {
                           {DATA_STATUS_LABEL[candidateLandStatus(candidate)]}
                         </span>
                       ) : candidate.farmlandStats.total > 0 ? (
-                        <span className="mono inline-flex items-center gap-1.5 rounded-md border border-line bg-canvas/40 px-2 py-0.5 text-[11px]">
-                          <span className="text-rose-300">전 {candidate.farmlandStats.jeon}</span>
-                          <span className="text-sky-300">답 {candidate.farmlandStats.dap}</span>
-                          <span className="text-violet-300">과 {candidate.farmlandStats.gwa}</span>
-                        </span>
+                        <div className="flex flex-col items-center gap-1">
+                          <span className="mono inline-flex items-center gap-1.5 rounded-md border border-line bg-canvas/40 px-2 py-0.5 text-[11px]">
+                            <span className="text-rose-300">전 {candidate.farmlandStats.jeon}</span>
+                            <span className="text-sky-300">답 {candidate.farmlandStats.dap}</span>
+                            <span className="text-violet-300">과 {candidate.farmlandStats.gwa}</span>
+                          </span>
+                          {(() => {
+                            const profile = adjacentProfileOf(candidate);
+                            const risk = adjacentRiskText(profile);
+                            if (!risk) return null;
+                            return (
+                              <span
+                                title={adjacentProfileTitle(profile)}
+                                className="rounded border border-orange-500/25 bg-orange-500/[0.06] px-1.5 py-0.5 text-[10px] text-orange-200/90"
+                              >
+                                {risk}
+                              </span>
+                            );
+                          })()}
+                        </div>
                       ) : (
                         <span className="text-[11px] text-ink-faint">없음</span>
                       )}
@@ -1255,6 +1314,10 @@ export function Dashboard() {
         → 검증된 일반 업종 → 수동 확인</b>이며, 같은 단계끼리는 점수에 차량유입 가중(높음 +20 · 보통 +8)을 더한
         정렬 지수 · 점수 · 인접 필지 순으로 비교합니다. 인접 농지는 {landSourceLabel ?? "소스"} 기준이며, 판독되지 않은
         후보는 인접 농지 항목이 0점 처리됩니다. 후보를 누르면 정렬 근거와 인접 필지 PNU를 볼 수 있습니다.
+        <b className="text-ink-dim"> 인접</b> 필터는 인접 필지의 지목·거리·면적으로 좁혀 봅니다 —
+        <b className="text-ink-dim">전(밭) 인접</b>은 밭이 바로 옆인 곳, <b className="text-ink-dim">경계 10m 이내</b>는
+        대지 경계에 붙거나 10m 안에 필지가 있는 곳, <b className="text-ink-dim">대규모 1,000㎡↑</b>는
+        넘어오는 면적이 큰 곳입니다. 목록의 주황 배지도 같은 정황을 짧게 보여 줍니다.
       </p>
 
       <CandidateDrawer candidate={selected} onClose={() => setSelected(null)} />
