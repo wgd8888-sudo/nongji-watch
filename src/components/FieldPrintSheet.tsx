@@ -110,6 +110,14 @@ export function FieldPrintSheet({
               <th>인접 농지</th>
               <td>{report.notes[0]}</td>
             </tr>
+            {report.risk ? (
+              <tr>
+                <th>인접 정황</th>
+                <td>
+                  {report.risk.text} — {report.risk.detail}
+                </td>
+              </tr>
+            ) : null}
             <tr>
               <th>지도</th>
               <td className="print-url">{report.links.mapUrl ?? "-"}</td>
@@ -184,6 +192,7 @@ export function FieldPrintSheet({
                   <span className="print-box">{checked.has(item.key) ? "☑" : "☐"}</span>
                   <span>
                     {item.label}
+                    {item.emphasis ? " ⚠️ 중점" : ""}
                     {item.hint ? <span className="print-hint"> — {item.hint}</span> : null}
                   </span>
                 </li>

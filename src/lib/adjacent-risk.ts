@@ -65,8 +65,14 @@ export interface AdjacentProfile {
   nearestM: number | null;
   /** 경계가 맞닿았는가(최근접 0m) */
   touching: boolean;
+  /** 경계에 맞닿은 필지 수 */
+  touchingCount: number;
+  /** 경계에 맞닿은 필지 중 전(밭) 수 */
+  touchingJeon: number;
   /** 초근접(경계 포함 10m 이내)인가 */
   near: boolean;
+  /** 10m 이내 필지 수(경계 맞닿음 포함) */
+  nearCount: number;
   /** 1,000㎡ 이상 필지 수 */
   largeCount: number;
   /** 가장 큰 필지 면적(㎡) */
@@ -104,7 +110,10 @@ export function adjacentProfileOf(candidate: Pick<Candidate, "farmlands"> | null
     areaM2: 0,
     nearestM: null,
     touching: false,
+    touchingCount: 0,
+    touchingJeon: 0,
     near: false,
+    nearCount: 0,
     largeCount: 0,
     largestM2: 0,
     jeonAreaM2: 0,
@@ -128,6 +137,11 @@ export function adjacentProfileOf(candidate: Pick<Candidate, "farmlands"> | null
       if (parcel.jimok === "전" && (profile.jeonNearestM === null || distance < profile.jeonNearestM)) {
         profile.jeonNearestM = distance;
       }
+      if (distance <= TOUCHING_M) {
+        profile.touchingCount += 1;
+        if (parcel.jimok === "전") profile.touchingJeon += 1;
+      }
+      if (distance <= ADJACENT_NEAR_M) profile.nearCount += 1;
     }
   }
 
@@ -218,6 +232,38 @@ export function adjacentProfileTitle(profile: AdjacentProfile): string {
   if (profile.largestM2 > 0) parts.push(`최대 필지 ${formatNumber(profile.largestM2)}㎡`);
   if (profile.largeCount > 0) parts.push(`1,000㎡↑ ${profile.largeCount}곳`);
   return parts.join(" · ");
+}
+
+/**
+ * 현장 리포트·민원 초안에 넣을 구체 수치 — `경계에 맞닿은 인접 필지 4곳 (그중 전 3곳)` 처럼
+ * “무엇을 얼마나 확인해야 하는지”를 숫자로 남긴다.
+ *
+ * 저장된 필지 값을 그대로 세므로, 자료가 없으면 빈 배열이다(수치를 지어내지 않는다).
+ */
+export function adjacentRiskFactsOf(profile: AdjacentProfile): string[] {
+  if (profile.total === 0) return [];
+  const facts: string[] = [];
+
+  if (profile.touchingCount > 0) {
+    facts.push(
+      `경계에 맞닿은 인접 필지 ${profile.touchingCount}곳${
+        profile.touchingJeon > 0 ? ` (그중 전 ${profile.touchingJeon}곳)` : ""
+      }`,
+    );
+  } else if (profile.nearCount > 0 && profile.nearestM !== null) {
+    facts.push(`경계 10m 이내 인접 필지 ${profile.nearCount}곳 (최근접 ${formatNumber(profile.nearestM, 0)}m)`);
+  }
+
+  if (profile.jeon > 0) {
+    facts.push(`전(밭) ${profile.jeon}곳 · 합계 ${formatNumber(profile.jeonAreaM2, 1)}㎡`);
+  }
+  if (profile.largeCount > 0) {
+    facts.push(
+      `1,000㎡ 이상 큰 필지 ${profile.largeCount}곳 (최대 ${formatNumber(profile.largestM2)}㎡)`,
+    );
+  }
+
+  return facts;
 }
 
 /** 필터별 후보 수 — 화면 칩 옆 숫자 (같은 목록을 세 번 훑지 않게 정황을 한 번만 계산한다) */

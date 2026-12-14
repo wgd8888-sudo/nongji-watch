@@ -9,6 +9,7 @@ import {
   adjacentProfileOf,
   adjacentProfileText,
   adjacentProfileTitle,
+  adjacentRiskFactsOf,
   adjacentRiskText,
   matchesAdjacentFilter,
   parseAdjacentFilter,
@@ -215,6 +216,46 @@ describe("인접 농지 정황 표기", () => {
     expect(
       adjacentRiskText(adjacentProfileOf(candidate([parcel({ jimok: "답", areaM2: 500, distanceM: 6 })]))),
     ).toBe("초근접 6m");
+  });
+
+  it("경계에 맞닿은·10m 이내 필지 수와 그중 전 수를 센다", () => {
+    const profile = adjacentProfileOf(
+      candidate([
+        parcel({ pnu: "a", jimok: "전", areaM2: 300, distanceM: 0 }),
+        parcel({ pnu: "b", jimok: "전", areaM2: 900, distanceM: 0.3 }),
+        parcel({ pnu: "c", jimok: "답", areaM2: 200, distanceM: 4 }),
+        parcel({ pnu: "d", jimok: "답", areaM2: 200, distanceM: 30 }),
+      ]),
+    );
+    expect(profile.touchingCount).toBe(2);
+    expect(profile.touchingJeon).toBe(2);
+    expect(profile.nearCount).toBe(3);
+
+    const none = adjacentProfileOf(candidate([]));
+    expect(none.touchingCount).toBe(0);
+    expect(none.nearCount).toBe(0);
+  });
+
+  it("현장 리포트용 구체 수치 줄을 만든다", () => {
+    expect(adjacentRiskFactsOf(adjacentProfileOf(candidate([])))).toEqual([]);
+
+    const facts = adjacentRiskFactsOf(
+      adjacentProfileOf(
+        candidate([
+          parcel({ pnu: "a", jimok: "전", areaM2: 1600, distanceM: 0 }),
+          parcel({ pnu: "b", jimok: "전", areaM2: 500.5, distanceM: 0.2 }),
+          parcel({ pnu: "c", jimok: "답", areaM2: 2400, distanceM: 6 }),
+        ]),
+      ),
+    );
+    expect(facts[0]).toBe("경계에 맞닿은 인접 필지 2곳 (그중 전 2곳)");
+    expect(facts[1]).toBe("전(밭) 2곳 · 합계 2,100.5㎡");
+    expect(facts[2]).toBe("1,000㎡ 이상 큰 필지 2곳 (최대 2,400㎡)");
+
+    const nearOnly = adjacentRiskFactsOf(
+      adjacentProfileOf(candidate([parcel({ jimok: "답", areaM2: 500, distanceM: 6.4 })])),
+    );
+    expect(nearOnly[0]).toBe("경계 10m 이내 인접 필지 1곳 (최근접 6m)");
   });
 
   it("자세한 정황 제목", () => {

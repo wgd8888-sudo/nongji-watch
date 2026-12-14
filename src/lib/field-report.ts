@@ -1,5 +1,12 @@
 import type { Candidate, FarmlandParcel } from "./types";
 import { DATA_STATUS_LABEL, GRADE_LABEL, M2_PER_PYEONG } from "./constants";
+import {
+  adjacentProfileOf,
+  adjacentProfileText,
+  adjacentRiskFactsOf,
+  adjacentRiskText,
+  type AdjacentProfile,
+} from "./adjacent-risk";
 import { resolveDisplayName } from "./display-name";
 import { candidateMapLinks, parcelMapLinks, type MapLinks } from "./map-links";
 import { floorTextOf, formatDateTime, formatNumber } from "./format";
@@ -37,6 +44,13 @@ export const FIELD_CHECK_ITEMS_COUNT = 17;
 /** 민원 제출 창구 — 국민신문고 (무료, 회원가입 없이 본인확인 후 접수) */
 export const EPEOPLE_URL = "https://www.epeople.go.kr";
 
+/**
+ * 지목·지적도 교차 확인 — 토지이음(한국국토정보공사 운영, 공식·무료).
+ * 주소(지번)로 검색해 토지이용계획·지목·경계를 본다(2026-12-14 접속 확인).
+ * 필지 바로 열기 링크가 없어 검색 진입 주소만 넣고, 주소는 민원 본문에 함께 적는다.
+ */
+export const LAND_CATEGORY_CHECK_URL = "https://www.eum.go.kr/web/am/amMain.jsp";
+
 /** 체크리스트 묶음 (출력 순서 고정) */
 export type FieldCheckGroup = "성토·포장" | "주차·야적" | "출입로·시설" | "차량" | "기록";
 
@@ -54,6 +68,8 @@ export interface FieldCheckItem {
   label: string;
   /** 후보 데이터로 미리 채운 확인 기준값 (없으면 현장 눈으로만 판단) */
   hint: string | null;
+  /** 인접 농지 정황상 이 후보에서 특히 먼저 볼 항목인가 */
+  emphasis?: boolean;
 }
 
 export interface ParkingEstimate {
@@ -137,10 +153,58 @@ export function visitTipOf(
   return "영업 개시 후 2~3시간 뒤나 주말 오후에 방문하면 차량·야적 상황을 보기 쉽습니다.";
 }
 
+/**
+ * 인접 농지 정황에 따라 “먼저 볼” 체크리스트 항목을 고른다.
+ *
+ * - 경계에 맞닿거나 10m 안에 붙은 필지가 있으면 경계를 넘는 포장·출입로·구조물·주차 위치가 핵심이다.
+ * - 전(밭)이 있으면 성토·포장 흔적을 그 방향에서 먼저 본다.
+ * - 정황이 없거나(전·근접·대규모 모두 해당 없음) 인접 자료가 없으면 강조하지 않는다.
+ * - 17항목 전체를 강조하면 의미가 없어지므로, 현장에서 순서를 앞당길 5~7개만 고른다.
+ */
+export function adjacentEmphasisKeys(profile: AdjacentProfile): string[] {
+  if (profile.total === 0) return [];
+  const keys: string[] = [];
+  if (profile.touching || profile.near) {
+    keys.push("boundary-expand", "access-road", "parking-location", "structures", "photo-parcel");
+  }
+  if (profile.jeon > 0) {
+    keys.push("fill-traces", "paving");
+  }
+  return keys;
+}
+
+/** 현장 리포트·드로어에 쓰는 인접 정황 요약 (정황이 없으면 null) */
+export interface FieldRiskSummary {
+  /** 배지용 짧은 정황 — `경계 맞닿음 · 전 4곳 · 대규모 4곳` */
+  text: string;
+  /** 필지 수·지목·거리·최대 면적까지 붙인 상세 */
+  detail: string;
+  /** 민원 초안·체크리스트에 넣는 구체 수치 줄 */
+  facts: string[];
+  /** 중점 확인 항목 키 */
+  emphasisKeys: string[];
+}
+
+/** 후보 1건의 인접 위험 정황 요약 (눈에 띄는 정황이 없으면 null) */
+export function adjacentRiskOf(
+  candidate: Pick<Candidate, "farmlands">,
+): FieldRiskSummary | null {
+  const profile = adjacentProfileOf(candidate);
+  const text = adjacentRiskText(profile);
+  if (!text) return null;
+  return {
+    text,
+    detail: adjacentProfileText(profile),
+    facts: adjacentRiskFactsOf(profile),
+    emphasisKeys: adjacentEmphasisKeys(profile),
+  };
+}
+
 /** 현장에서 눈으로 확인할 항목 목록 (후보 데이터로 기준값을 미리 채운다) */
 export function fieldChecklist(candidate: Candidate): FieldCheckItem[] {
   const farmSummary = farmlandSummaryOf(candidate);
   const parking = parkingEstimateOf(candidate);
+  const emphasis = new Set(adjacentEmphasisKeys(adjacentProfileOf(candidate)));
   const nearest = candidate.farmlandStats?.nearestM;
   const nearestText =
     nearest !== null && nearest !== undefined && Number.isFinite(nearest) ? `최근접 인접 필지 ${nearest}m` : null;
@@ -252,7 +316,9 @@ export function fieldChecklist(candidate: Candidate): FieldCheckItem[] {
     },
   ];
 
-  return items;
+  return emphasis.size > 0
+    ? items.map((item) => (emphasis.has(item.key) ? { ...item, emphasis: true } : item))
+    : items;
 }
 
 /** 체크리스트를 묶음별로 나눈다(빈 묶음 제외, 출력 순서 고정) */
@@ -348,6 +414,9 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
   } 인접 농지 이용 실태 확인 요청`;
 
   const stats = candidate.farmlandStats;
+  const profile = adjacentProfileOf(candidate);
+  const riskText = adjacentRiskText(profile);
+  const riskFacts = adjacentRiskFactsOf(profile);
   const farmLine =
     parcelLines.length > 0
       ? `${stats.total}필지 ${formatNumber(stats.areaM2, 1)}㎡ (전 ${stats.jeon} · 답 ${stats.dap} · 과 ${stats.gwa}${
@@ -360,6 +429,9 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
       candidate.detailUseName ? ` / ${candidate.detailUseName}` : ""
     } · 인허가 ${candidate.permitType} ${candidate.permitDate}`,
     `인접 농지: ${farmLine}`,
+    ...(riskText
+      ? [`인접 정황: ${riskText}${riskFacts.length > 0 ? ` — ${riskFacts.join(" · ")}` : ""}`]
+      : []),
     "확인 요청: 인접 농지의 성토·포장 등 형질 변경, 차량 주차·야적, 농지전용 허가·지목 변경 이력",
     "요청 사유: 공개 데이터(건축인허가 · 인접 농지 · 지도 실영업) 교차 분석에서 현장 확인이 필요한 정황이 확인됨",
   ];
@@ -405,6 +477,14 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
     lines.push(`- ${farmLine}`);
     lines.push("- 인접 필지 정보는 조회되지 않아, 현장에서 지적도 기준으로 확인이 필요합니다.");
   }
+  if (riskFacts.length > 0) {
+    lines.push(`- 정황: ${riskFacts.join(" · ")}`);
+    lines.push(
+      `- 위 정황은 ${
+        candidate.landSource === "farmmap" ? "팜맵 항공영상 판독값" : "연속지적도"
+      }에 근거하므로, 지목·면적은 지적도에서 교차 확인이 필요합니다.`,
+    );
+  }
   lines.push("");
 
   lines.push("3. 확인 요청 사항");
@@ -419,6 +499,9 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
   lines.push(`- 담당 부서: ${agency}${contact.department ? " — 농지 담당" : ""}`);
   if (contactNote) lines.push(`- 연락 안내: ${contactNote}`);
   lines.push(`- 국민신문고(민원 신청): ${EPEOPLE_URL} — 위 본문을 그대로 붙여 넣어 접수할 수 있습니다.`);
+  lines.push(
+    `- 지목·지적도 교차 확인(토지이음, 공식·무료): ${LAND_CATEGORY_CHECK_URL} — 주소(지번)로 검색`,
+  );
   lines.push(`- 카카오맵: ${links.mapUrl ?? "-"}`);
   if (links.roadviewUrl) {
     lines.push(`- 로드뷰: ${links.roadviewUrl}${links.roadviewBasis ? ` (기준: ${links.roadviewBasis})` : ""}`);
@@ -458,6 +541,8 @@ export interface FieldReport {
   checklistGroups: Array<{ group: FieldCheckGroup; items: FieldCheckItem[] }>;
   /** 데이터에서 미리 확인한 참고 사항 */
   notes: string[];
+  /** 인접 농지 위험 정황 (정황이 없으면 null) */
+  risk: FieldRiskSummary | null;
   visitTip: string;
   draft: ComplaintDraft;
   links: MapLinks;
@@ -525,6 +610,7 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
   const checklistGroups = groupFieldChecklist(checklist);
   const draft = buildComplaintDraft(candidate, options);
   const visitTip = visitTipOf(candidate);
+  const risk = adjacentRiskOf(candidate);
 
   const address =
     candidate.address?.trim() ||
@@ -532,6 +618,7 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
 
   const notes: string[] = [];
   notes.push(farmlandSummaryOf(candidate));
+  if (risk) notes.push(`인접 위험 정황: ${risk.text} — ${risk.detail}`);
   notes.push(
     `지도 실영업: ${DATA_STATUS_LABEL[candidate.poi.status]}${
       candidate.poi.primaryName ? ` — ${candidate.poi.primaryName}` : ""
@@ -606,6 +693,7 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
   }
   lines.push(`| PNU | ${cell(candidate.pnu ?? "확인 필요")} |`);
   lines.push(`| 인접 농지 | ${cell(farmlandSummaryOf(candidate))} |`);
+  if (risk) lines.push(`| 인접 위험 정황 | ${cell(risk.text)} — ${cell(risk.detail)} |`);
   lines.push(`| 지도 | ${links.mapUrl ? `[카카오맵](${links.mapUrl})` : "-"}${links.roadviewUrl ? ` · [로드뷰](${links.roadviewUrl})` : ""} |`);
   if (links.roadviewBasis) lines.push(`| 로드뷰 기준 | ${cell(links.roadviewBasis)} |`);
   lines.push("");
@@ -637,11 +725,20 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
   lines.push("");
   lines.push(`> ${visitTip}`);
   lines.push("");
+  if (risk && risk.facts.length > 0) {
+    lines.push(`**⚠️ 인접 위험 정황 — 중점 확인** (${risk.text})`);
+    lines.push("");
+    for (const fact of risk.facts) lines.push(`- ${fact}`);
+    lines.push(
+      `- 아래 체크리스트의 중점 ${risk.emphasisKeys.length}항목을 먼저 보고, 지목·경계는 [토지이음](${LAND_CATEGORY_CHECK_URL})에서 교차 확인하세요.`,
+    );
+    lines.push("");
+  }
   for (const entry of checklistGroups) {
     lines.push(`### ${entry.group}`);
     lines.push("");
     for (const item of entry.items) {
-      lines.push(`- [ ] ${item.label}`);
+      lines.push(`- [ ] ${item.label}${item.emphasis ? " ⚠️ 중점" : ""}`);
       if (item.hint) lines.push(`  - 기준: ${item.hint}`);
     }
     lines.push("");
@@ -683,6 +780,7 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
     checklist,
     checklistGroups,
     notes,
+    risk,
     visitTip,
     draft,
     links,

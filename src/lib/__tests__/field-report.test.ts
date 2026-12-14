@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  adjacentEmphasisKeys,
+  adjacentRiskOf,
   agencyNameOf,
   buildComplaintDraft,
   buildFieldReport,
@@ -10,11 +12,13 @@ import {
   FIELD_CHECK_GROUP_ORDER,
   groupFieldChecklist,
   markChecklistInMarkdown,
+  LAND_CATEGORY_CHECK_URL,
   PARKING_AREA_PER_CAR_M2,
   parkingEstimateOf,
   visitTipOf,
 } from "../field-report";
 import type { Candidate, FarmlandParcel } from "../types";
+import { adjacentProfileOf } from "../adjacent-risk";
 
 function parcel(overrides: Partial<FarmlandParcel> = {}): FarmlandParcel {
   return {
@@ -335,5 +339,86 @@ describe("현장 확인 리포트", () => {  it("체크리스트·초안·유의
       report.checklist.length - 2,
     );
     expect(markChecklistInMarkdown(report.markdown, report.checklist, [])).toBe(report.markdown);
+  });
+});
+
+describe("인접 위험 정황 ↔ 체크리스트·민원 초안 연계", () => {
+  const calm = candidate({
+    farmlands: [parcel({ jimok: "답", areaM2: 200, distanceM: 25 })],
+    farmlandStats: { total: 1, jeon: 0, dap: 1, gwa: 0, areaM2: 200, nearestM: 25 },
+  });
+
+  it("경계·전·대규모 정황이 있으면 먼저 볼 항목을 중점으로 표시한다", () => {
+    const items = fieldChecklist(candidate());
+    const emphasized = items.filter((item) => item.emphasis).map((item) => item.key);
+    expect(emphasized).toContain("fill-traces");
+    expect(emphasized).toContain("boundary-expand");
+    expect(emphasized).toContain("parking-location");
+    expect(emphasized).toContain("photo-parcel");
+    expect(emphasized).not.toContain("photo-front");
+    expect(items.find((item) => item.key === "photo-front")?.emphasis).toBeUndefined();
+  });
+
+  it("정황이 없으면 강조하지 않는다", () => {
+    expect(adjacentRiskOf(calm)).toBeNull();
+    expect(adjacentEmphasisKeys(adjacentProfileOf(calm))).toEqual([]);
+    expect(fieldChecklist(calm).some((item) => item.emphasis)).toBe(false);
+  });
+
+  it("인접 필지가 없으면 강조하지 않는다", () => {
+    const empty = candidate({
+      farmlands: [],
+      farmlandStats: { total: 0, jeon: 0, dap: 0, gwa: 0, areaM2: 0, nearestM: null },
+    });
+    expect(adjacentEmphasisKeys(adjacentProfileOf(empty))).toEqual([]);
+    expect(adjacentRiskOf(empty)).toBeNull();
+  });
+
+  it("민원 초안에 구체 수치와 공식 지목 확인 링크를 넣는다", () => {
+    const draft = buildComplaintDraft(candidate());
+    expect(draft.bullets[2]).toContain("인접 정황: 경계 맞닿음 · 전 1곳 · 대규모 2곳");
+    expect(draft.body).toContain("- 정황: 경계에 맞닿은 인접 필지 1곳");
+    expect(draft.body).toContain("전(밭) 1곳 · 합계 2,117.4㎡");
+    expect(draft.body).toContain("1,000㎡ 이상 큰 필지 2곳");
+    expect(draft.body).toContain("지목·면적은 지적도에서 교차 확인이 필요합니다");
+    expect(draft.body).toContain(
+      `지목·지적도 교차 확인(토지이음, 공식·무료): ${LAND_CATEGORY_CHECK_URL}`,
+    );
+    // 정황 문구는 기존 순서를 깨지 않는다
+    expect(draft.bullets[1]).toContain("인접 농지: 2필지");
+  });
+
+  it("정황이 없으면 초안에 정황 줄을 넣지 않는다", () => {
+    const draft = buildComplaintDraft(calm);
+    expect(draft.body).not.toContain("- 정황:");
+    expect(draft.bullets.some((bullet) => bullet.startsWith("인접 정황:"))).toBe(false);
+    expect(draft.body).toContain(`국민신문고(민원 신청): ${EPEOPLE_URL}`);
+  });
+
+  it("리포트 요약·체크리스트에 위험 정황을 적고 중점 표시를 남긴다", () => {
+    const report = buildFieldReport(candidate(), { generatedAt: "2026-12-14T02:05:00.000Z" });
+    expect(report.risk?.text).toBe("경계 맞닿음 · 전 1곳 · 대규모 2곳");
+    expect(report.risk?.detail).toContain("필지 2곳");
+    expect(report.risk?.emphasisKeys).toContain("fill-traces");
+    expect(report.markdown).toContain("| 인접 위험 정황 | 경계 맞닿음 · 전 1곳 · 대규모 2곳 — 필지 2곳");
+    expect(report.markdown).toContain("**⚠️ 인접 위험 정황 — 중점 확인**");
+    expect(report.markdown).toContain("- 경계에 맞닿은 인접 필지 1곳");
+    expect(report.markdown).toContain(
+      "- [ ] 인접 농지에 성토(흙·골재 반입) 흔적이 있는가 ⚠️ 중점",
+    );
+    expect(report.notes[0]).toContain("인접 농지");
+    expect(report.notes[1]).toContain("인접 위험 정황: 경계 맞닿음");
+
+    const marked = markChecklistInMarkdown(report.markdown, report.checklist, ["fill-traces"]);
+    expect(marked).toContain("- [x] 인접 농지에 성토(흙·골재 반입) 흔적이 있는가 ⚠️ 중점");
+  });
+
+  it("정황이 없는 후보 리포트에는 중점 표시·정황 줄이 없다", () => {
+    const report = buildFieldReport(calm, { generatedAt: "2026-12-14T02:05:00.000Z" });
+    expect(report.risk).toBeNull();
+    expect(report.markdown).not.toContain("⚠️ 중점");
+    expect(report.markdown).not.toContain("| 인접 위험 정황 |");
+    expect(report.markdown).not.toContain("- 정황:");
+    expect(report.notes.join("\n")).not.toContain("인접 위험 정황");
   });
 });

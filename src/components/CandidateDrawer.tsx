@@ -9,7 +9,7 @@ import { resolveDisplayName } from "@/lib/display-name";
 import { floorTextOf, formatDateTime, formatNumber } from "@/lib/format";
 import { candidateMapLinks, parcelMapLinks } from "@/lib/map-links";
 import { candidateCoordinate, coordPointText, coordSourceText } from "@/lib/coords";
-import { EPEOPLE_URL, buildFieldReport } from "@/lib/field-report";
+import { EPEOPLE_URL, LAND_CATEGORY_CHECK_URL, buildFieldReport } from "@/lib/field-report";
 import { siteAnalysisOf } from "@/lib/site-analysis";
 import { regionContactNote } from "@/lib/region-contacts";
 import { FieldPrintSheet } from "./FieldPrintSheet";
@@ -813,6 +813,32 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
               </div>
             </div>
             <div className="mt-3 space-y-4">
+              {fieldReport.risk ? (
+                <div className="rounded-lg border border-orange-500/25 bg-orange-500/[0.05] px-3 py-2 text-[11.5px] leading-relaxed text-orange-200/90">
+                  <div>
+                    <b className="font-semibold">⚠️ 인접 정황 중점 확인</b> — {fieldReport.risk.text}
+                  </div>
+                  {fieldReport.risk.facts.length > 0 ? (
+                    <ul className="mt-1 space-y-0.5 text-[10.5px] text-orange-200/75">
+                      {fieldReport.risk.facts.map((fact) => (
+                        <li key={fact}>· {fact}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  <p className="mt-1 text-[10.5px] text-orange-200/60">
+                    아래 ⚠️ 중점 {fieldReport.risk.emphasisKeys.length}항목을 먼저 보고, 지목·경계는{" "}
+                    <a
+                      href={LAND_CATEGORY_CHECK_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-orange-300 underline hover:text-orange-200"
+                    >
+                      토지이음
+                    </a>
+                    에서 교차 확인하세요.
+                  </p>
+                </div>
+              ) : null}
               {fieldReport.checklistGroups.map((entry) => (
                 <div key={entry.group}>
                   <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-dim">
@@ -831,6 +857,11 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
                               className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-emerald-500"
                             />
                             <span className={isChecked ? "text-ink-faint line-through" : "text-ink"}>{item.label}</span>
+                            {item.emphasis ? (
+                              <span className="ml-0.5 shrink-0 rounded bg-orange-500/15 px-1 py-px text-[9.5px] font-semibold text-orange-300">
+                                ⚠️ 중점
+                              </span>
+                            ) : null}
                           </label>
                           {item.hint ? (
                             <p className="mt-1 pl-5 text-[10.5px] leading-relaxed text-ink-faint">{item.hint}</p>
