@@ -1,7 +1,7 @@
 import type { Candidate } from "./types";
 import { GRADE_LABEL } from "./constants";
 import { resolveDisplayName } from "./display-name";
-import { candidateCoordinate, coordPointText, coordSourceText } from "./coords";
+import { candidateCoordinate, coordSourceText } from "./coords";
 import { adjacentProfileOf, adjacentProfileText, adjacentRiskText } from "./adjacent-risk";
 import { adjacentEmphasisKeys, FIELD_CHECK_ITEMS_COUNT } from "./field-report";
 import { fieldPhotosOf, hasVisitRecord, type FieldNote, type FieldNotes } from "./field-notes";
@@ -118,6 +118,12 @@ export function sheetVisitTextOf(
   return parts.join(" · ");
 }
 
+/** 위도·경도 5자리(약 1m) 표기 — 인쇄 점검표 좌표 칸을 짧게 유지한다 */
+function coordTextOf(lat: number, lng: number): string {
+  const round = (value: number) => String(Math.round(value * 1e5) / 1e5);
+  return `${round(lat)}, ${round(lng)}`;
+}
+
 /** 후보 1건을 점검표 한 줄로 만든다 */
 export function fieldSheetRowOf(
   candidate: Candidate,
@@ -128,7 +134,7 @@ export function fieldSheetRowOf(
   const vehicle = vehicleProfileOf(candidate);
   const profile = adjacentProfileOf(candidate);
   const coord = candidateCoordinate(candidate);
-  const point = coordPointText(coord);
+  const point = coord ? coordTextOf(coord.lat, coord.lng) : null;
   const visitText = sheetVisitTextOf(note);
   const visited = hasVisitRecord(note);
   const checked = Array.isArray(note?.checkedKeys) ? note!.checkedKeys.length : 0;

@@ -82,62 +82,65 @@ export function FieldListPrintSheet({
             필터: {filterText} · 정렬·동선 포함 지금 화면 순서
           </p>
 
-          <table className="sheet-table">
-            <thead>
-              <tr>
-                <th className="sheet-col-no">#</th>
-                <th className="sheet-col-name">상호 · 지번</th>
-                <th className="sheet-col-score">점수</th>
-                <th className="sheet-col-vehicle">차량</th>
-                <th className="sheet-col-risk">인접 정황</th>
-                <th className="sheet-col-coord">좌표</th>
-                <th className="sheet-col-visit">방문</th>
-                <th className="sheet-col-check">현장 체크</th>
-              </tr>
-            </thead>
-            <tbody>
-              {page.rows.map((row) => (
-                <tr key={row.id}>
-                  <td className="sheet-no">{row.no}</td>
-                  <td>
-                    <span className="sheet-name">
-                      {row.name}
-                      {row.nameSource === "poi" ? <span className="sheet-tag">지도</span> : null}
+          <div className="sheet-table" role="table" aria-label="농지법 위반 후보 방문 동선 점검표">
+            <div className="sheet-row sheet-row-head" role="row">
+              <span role="columnheader">#</span>
+              <span role="columnheader">상호 · 지번</span>
+              <span role="columnheader">점수</span>
+              <span role="columnheader">차량</span>
+              <span role="columnheader">인접 정황</span>
+              <span role="columnheader">좌표</span>
+              <span role="columnheader">방문</span>
+              <span role="columnheader">현장 체크</span>
+            </div>
+            {page.rows.map((row) => (
+              <div key={row.id} className="sheet-row" role="row">
+                <span className="sheet-no" role="cell">
+                  {row.no}
+                </span>
+                <span role="cell">
+                  <span className="sheet-name">
+                    {row.name}
+                    {row.nameSource === "poi" ? <span className="sheet-tag">지도</span> : null}
+                  </span>
+                  <span className="sheet-place">{row.placeText}</span>
+                </span>
+                <span className="sheet-score" role="cell">
+                  {row.score}
+                  <span className="sheet-grade">{row.gradeLabel}</span>
+                </span>
+                <span role="cell">{row.vehicleText}</span>
+                <span role="cell">
+                  {row.adjacentText ? (
+                    <>
+                      <span className="sheet-risk">{row.adjacentText}</span>
+                      {row.adjacentDetail ? <span className="sheet-sub">{row.adjacentDetail}</span> : null}
+                    </>
+                  ) : (
+                    <span className="sheet-none">-</span>
+                  )}
+                </span>
+                <span className="sheet-coord" role="cell">
+                  {row.coordText ?? "-"}
+                </span>
+                <span
+                  className={row.visited ? "sheet-visited" : row.checkedOnly ? "sheet-checked" : "sheet-none"}
+                  role="cell"
+                >
+                  {row.visitText}
+                </span>
+                <span className="sheet-check" role="cell">
+                  {FIELD_SHEET_CHECK_BOXES.map((box) => (
+                    <span key={box.key} className="sheet-box">
+                      <span className="sheet-boxy">☐</span>
+                      {row.emphasisKeys.includes(box.key) ? <span className="sheet-warn">⚠</span> : null}
+                      {box.label}
                     </span>
-                    <span className="sheet-place">{row.placeText}</span>
-                  </td>
-                  <td className="sheet-score">
-                    {row.score}
-                    <span className="sheet-grade">{row.gradeLabel}</span>
-                  </td>
-                  <td>{row.vehicleText}</td>
-                  <td>
-                    {row.adjacentText ? (
-                      <>
-                        <span className="sheet-risk">{row.adjacentText}</span>
-                        {row.adjacentDetail ? <span className="sheet-sub">{row.adjacentDetail}</span> : null}
-                      </>
-                    ) : (
-                      <span className="sheet-none">-</span>
-                    )}
-                  </td>
-                  <td className="sheet-coord">{row.coordText ?? "-"}</td>
-                  <td className={row.visited ? "sheet-visited" : row.checkedOnly ? "sheet-checked" : "sheet-none"}>
-                    {row.visitText}
-                  </td>
-                  <td className="sheet-check">
-                    {FIELD_SHEET_CHECK_BOXES.map((box) => (
-                      <span key={box.key} className="sheet-box">
-                        <span className="sheet-boxy">☐</span>
-                        {row.emphasisKeys.includes(box.key) ? <span className="sheet-warn">⚠</span> : null}
-                        {box.label}
-                      </span>
-                    ))}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  ))}
+                </span>
+              </div>
+            ))}
+          </div>
 
           <footer className="sheet-foot">
             <span>

@@ -399,57 +399,46 @@ body {
   }
 
   .field-list-print-root .sheet-table {
-    width: 100%;
     margin-top: 5pt;
-    border-collapse: collapse;
-    table-layout: fixed;
+    border: 0.5pt solid #999;
     font-size: 7.5pt;
   }
 
-  .field-list-print-root .sheet-table th,
-  .field-list-print-root .sheet-table td {
-    border: 0.5pt solid #999;
+  /* 표 대신 고정 그리드 — 내용 길이와 상관없이 페이지마다 같은 열 폭이 나온다(표 자동 배치는 페이지마다 열이 달라졌다). */
+  .field-list-print-root .sheet-row {
+    display: grid;
+    grid-template-columns: 3.5% 24% 7% 9.5% 16% 12.5% 10% 17.5%;
+    border-bottom: 0.5pt solid #999;
+    break-inside: avoid;
+  }
+
+  .field-list-print-root .sheet-row:last-child {
+    border-bottom: 0;
+  }
+
+  .field-list-print-root .sheet-row > span {
+    min-width: 0;
     padding: 2.5pt 3pt;
+    border-right: 0.5pt solid #999;
     vertical-align: top;
     text-align: left;
     color: #111 !important;
     overflow-wrap: anywhere;
   }
 
-  .field-list-print-root .sheet-table th {
+  .field-list-print-root .sheet-row > span:last-child {
+    border-right: 0;
+  }
+
+  .field-list-print-root .sheet-row-head {
     background: #eee !important;
+    border-top: 0;
+  }
+
+  .field-list-print-root .sheet-row-head > span {
     font-size: 7pt;
     font-weight: 600;
     white-space: nowrap;
-  }
-
-  .field-list-print-root .sheet-table tr {
-    break-inside: avoid;
-  }
-
-  .field-list-print-root .sheet-col-no {
-    width: 4%;
-  }
-  .field-list-print-root .sheet-col-name {
-    width: 25%;
-  }
-  .field-list-print-root .sheet-col-score {
-    width: 7%;
-  }
-  .field-list-print-root .sheet-col-vehicle {
-    width: 10%;
-  }
-  .field-list-print-root .sheet-col-risk {
-    width: 16%;
-  }
-  .field-list-print-root .sheet-col-coord {
-    width: 13%;
-  }
-  .field-list-print-root .sheet-col-visit {
-    width: 10%;
-  }
-  .field-list-print-root .sheet-col-check {
-    width: 15%;
   }
 
   .field-list-print-root .sheet-no {
