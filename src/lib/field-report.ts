@@ -154,21 +154,41 @@ export function visitTipOf(
 }
 
 /**
+ * `대규모(1,000㎡↑)` 정황만 있는 후보에서도 최소한 먼저 볼 핵심 3항목.
+ * 경계·근접·전 정황이 전혀 없어도 큰 필지 옆이면 “경계를 넘는 포장·성토”와
+ * “주차 위치 구분”, “인접 농지 전경 촬영”은 그대로 핵심이기 때문이다.
+ */
+export const ADJACENT_MIN_EMPHASIS_KEYS: readonly string[] = [
+  "boundary-expand",
+  "parking-location",
+  "photo-parcel",
+];
+
+/**
  * 인접 농지 정황에 따라 “먼저 볼” 체크리스트 항목을 고른다.
  *
  * - 경계에 맞닿거나 10m 안에 붙은 필지가 있으면 경계를 넘는 포장·출입로·구조물·주차 위치가 핵심이다.
  * - 전(밭)이 있으면 성토·포장 흔적을 그 방향에서 먼저 본다.
+ * - 그 둘이 없고 1,000㎡ 넘는 큰 필지만 있으면("대규모" 단독) 최소 핵심 3항목을 강조한다.
+ *   큰 필지 하나가 통째로 전용되면 넘어오는 면적이 커서, 정황 블록만 있고 체크리스트에
+ *   아무 표시가 없던 앞선 동작(2026-12-14)과 달리 목록에서도 볼 순서가 드러난다.
  * - 정황이 없거나(전·근접·대규모 모두 해당 없음) 인접 자료가 없으면 강조하지 않는다.
- * - 17항목 전체를 강조하면 의미가 없어지므로, 현장에서 순서를 앞당길 5~7개만 고른다.
+ * - 17항목 전체를 강조하면 의미가 없어지므로, 현장에서 순서를 앞당길 3~7개만 고른다.
  */
 export function adjacentEmphasisKeys(profile: AdjacentProfile): string[] {
   if (profile.total === 0) return [];
   const keys: string[] = [];
+  const push = (...items: string[]) => {
+    for (const item of items) if (!keys.includes(item)) keys.push(item);
+  };
   if (profile.touching || profile.near) {
-    keys.push("boundary-expand", "access-road", "parking-location", "structures", "photo-parcel");
+    push("boundary-expand", "access-road", "parking-location", "structures", "photo-parcel");
   }
   if (profile.jeon > 0) {
-    keys.push("fill-traces", "paving");
+    push("fill-traces", "paving");
+  }
+  if (keys.length === 0 && profile.largeCount > 0) {
+    push(...ADJACENT_MIN_EMPHASIS_KEYS);
   }
   return keys;
 }

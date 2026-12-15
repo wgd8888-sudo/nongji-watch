@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ADJACENT_MIN_EMPHASIS_KEYS,
   adjacentEmphasisKeys,
   adjacentRiskOf,
   agencyNameOf,
@@ -363,6 +364,54 @@ describe("인접 위험 정황 ↔ 체크리스트·민원 초안 연계", () =>
     expect(adjacentRiskOf(calm)).toBeNull();
     expect(adjacentEmphasisKeys(adjacentProfileOf(calm))).toEqual([]);
     expect(fieldChecklist(calm).some((item) => item.emphasis)).toBe(false);
+  });
+
+  it("'대규모'만 있는 후보도 최소 핵심 3항목을 중점으로 둔다", () => {
+    // 경계·근접·전 정황은 없고 1,000㎡ 넘는 답 필지 하나만 있는 후보
+    const largeOnly = candidate({
+      farmlands: [parcel({ jimok: "답", areaM2: 1500, distanceM: 25 })],
+      farmlandStats: { total: 1, jeon: 0, dap: 1, gwa: 0, areaM2: 1500, nearestM: 25 },
+    });
+    const profile = adjacentProfileOf(largeOnly);
+    expect(profile.largeCount).toBe(1);
+    expect(profile.touching).toBe(false);
+    expect(profile.near).toBe(false);
+    expect(adjacentEmphasisKeys(profile)).toEqual(ADJACENT_MIN_EMPHASIS_KEYS);
+    expect(ADJACENT_MIN_EMPHASIS_KEYS).toEqual(["boundary-expand", "parking-location", "photo-parcel"]);
+
+    const emphasized = fieldChecklist(largeOnly).filter((item) => item.emphasis);
+    expect(emphasized.map((item) => item.key)).toEqual(["boundary-expand", "parking-location", "photo-parcel"]);
+
+    const risk = adjacentRiskOf(largeOnly);
+    expect(risk?.text).toBe("대규모 1곳");
+    expect(risk?.emphasisKeys).toHaveLength(3);
+
+    const report = buildFieldReport(largeOnly, { generatedAt: "2026-12-15T02:05:00.000Z" });
+    expect(report.markdown).toContain("아래 체크리스트의 중점 3항목을 먼저 보고");
+    expect(report.markdown).toContain(
+      "- [ ] 포장·성토 구간이 후보지 경계를 넘어 인접 필지까지 이어지는가 ⚠️ 중점",
+    );
+    expect(report.markdown).not.toContain("성토(흙·골재 반입) 흔적이 있는가 ⚠️ 중점");
+  });
+
+  it("경계·전 정황이 함께 있으면 대규모 단독 보충은 끼어들지 않는다", () => {
+    expect(adjacentEmphasisKeys(adjacentProfileOf(candidate()))).toEqual([
+      "boundary-expand",
+      "access-road",
+      "parking-location",
+      "structures",
+      "photo-parcel",
+      "fill-traces",
+      "paving",
+    ]);
+  });
+
+  it("큰 필지가 없으면 대규모 단독 보충도 없다", () => {
+    const smallOnly = candidate({
+      farmlands: [parcel({ jimok: "답", areaM2: 200, distanceM: 25 })],
+      farmlandStats: { total: 1, jeon: 0, dap: 1, gwa: 0, areaM2: 200, nearestM: 25 },
+    });
+    expect(adjacentEmphasisKeys(adjacentProfileOf(smallOnly))).toEqual([]);
   });
 
   it("인접 필지가 없으면 강조하지 않는다", () => {

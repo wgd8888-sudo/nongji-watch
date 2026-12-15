@@ -328,3 +328,222 @@ body {
     margin: 0 0 3pt;
   }
 }
+
+/* ── /reports 목록 점검표 인쇄 / PDF ─────────────────────────────────
+   드로어 인쇄물(`body.nongji-print-field`, 후보 1건)과 따로 동작한다. 화면에서는 감춰 두고,
+   목록 점검표를 인쇄하는 동안(`body.nongji-print-list`) 이 문서만 출력한다. */
+.field-list-print-root {
+  display: none;
+}
+
+@media print {
+  body.nongji-print-list > * {
+    display: none !important;
+  }
+
+  body.nongji-print-list > .field-list-print-root {
+    display: block !important;
+  }
+
+  .field-list-print-root {
+    color: #111 !important;
+    background: #fff !important;
+    font-family: var(--font-sans);
+    font-size: 8pt;
+    line-height: 1.35;
+  }
+
+  .field-list-print-root .sheet-page {
+    break-after: page;
+  }
+
+  .field-list-print-root .sheet-page:last-child {
+    break-after: auto;
+  }
+
+  .field-list-print-root .sheet-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 8pt;
+    border-bottom: 1.5pt solid #333;
+    padding-bottom: 3pt;
+  }
+
+  .field-list-print-root .sheet-kicker {
+    margin: 0 0 2pt;
+    font-size: 7pt;
+    letter-spacing: 0.03em;
+    color: #555 !important;
+  }
+
+  .field-list-print-root .sheet-h1 {
+    margin: 0;
+    font-size: 13pt;
+    font-weight: 700;
+    color: #111 !important;
+  }
+
+  .field-list-print-root .sheet-page-no {
+    margin: 0;
+    flex: none;
+    font-size: 8.5pt;
+    font-weight: 600;
+    color: #333 !important;
+  }
+
+  .field-list-print-root .sheet-meta {
+    margin: 1.5pt 0 0;
+    font-size: 7.5pt;
+    color: #333 !important;
+  }
+
+  .field-list-print-root .sheet-table {
+    width: 100%;
+    margin-top: 5pt;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 7.5pt;
+  }
+
+  .field-list-print-root .sheet-table th,
+  .field-list-print-root .sheet-table td {
+    border: 0.5pt solid #999;
+    padding: 2.5pt 3pt;
+    vertical-align: top;
+    text-align: left;
+    color: #111 !important;
+    overflow-wrap: anywhere;
+  }
+
+  .field-list-print-root .sheet-table th {
+    background: #eee !important;
+    font-size: 7pt;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .field-list-print-root .sheet-table tr {
+    break-inside: avoid;
+  }
+
+  .field-list-print-root .sheet-col-no {
+    width: 4%;
+  }
+  .field-list-print-root .sheet-col-name {
+    width: 25%;
+  }
+  .field-list-print-root .sheet-col-score {
+    width: 7%;
+  }
+  .field-list-print-root .sheet-col-vehicle {
+    width: 10%;
+  }
+  .field-list-print-root .sheet-col-risk {
+    width: 16%;
+  }
+  .field-list-print-root .sheet-col-coord {
+    width: 13%;
+  }
+  .field-list-print-root .sheet-col-visit {
+    width: 10%;
+  }
+  .field-list-print-root .sheet-col-check {
+    width: 15%;
+  }
+
+  .field-list-print-root .sheet-no {
+    font-family: var(--font-mono);
+    font-size: 7pt;
+    color: #555 !important;
+  }
+
+  .field-list-print-root .sheet-name {
+    display: block;
+    font-weight: 600;
+  }
+
+  .field-list-print-root .sheet-tag {
+    margin-left: 2pt;
+    font-size: 6.5pt;
+    font-weight: 500;
+    color: #444 !important;
+  }
+
+  .field-list-print-root .sheet-place {
+    display: block;
+    margin-top: 1pt;
+    font-size: 7pt;
+    color: #333 !important;
+  }
+
+  .field-list-print-root .sheet-score {
+    font-family: var(--font-mono);
+    font-weight: 700;
+  }
+
+  .field-list-print-root .sheet-grade {
+    display: block;
+    margin-top: 1pt;
+    font-family: var(--font-sans);
+    font-size: 6.5pt;
+    font-weight: 500;
+    color: #444 !important;
+  }
+
+  .field-list-print-root .sheet-risk {
+    display: block;
+    font-weight: 600;
+  }
+
+  .field-list-print-root .sheet-sub {
+    display: block;
+    margin-top: 1pt;
+    font-size: 6.5pt;
+    color: #333 !important;
+  }
+
+  .field-list-print-root .sheet-none {
+    color: #777 !important;
+  }
+
+  .field-list-print-root .sheet-visited {
+    font-weight: 600;
+  }
+
+  .field-list-print-root .sheet-check {
+    font-size: 6.8pt;
+    line-height: 1.5;
+  }
+
+  .field-list-print-root .sheet-box {
+    display: inline-block;
+    margin-right: 3pt;
+    white-space: nowrap;
+  }
+
+  .field-list-print-root .sheet-boxy {
+    font-size: 8.5pt;
+    line-height: 1;
+  }
+
+  .field-list-print-root .sheet-warn {
+    font-size: 6.5pt;
+  }
+
+  .field-list-print-root .sheet-coord {
+    font-family: var(--font-mono);
+    font-size: 6.8pt;
+  }
+
+  .field-list-print-root .sheet-foot {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5pt;
+    margin-top: 5pt;
+    padding-top: 3pt;
+    border-top: 0.5pt solid #999;
+    font-size: 6.8pt;
+    color: #444 !important;
+  }
+}

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Candidate, DataMode } from "@/lib/types";
 import { CandidateDrawer } from "./CandidateDrawer";
 import { FieldNotesBackup } from "./FieldNotesBackup";
+import { FieldListPrintSheet } from "./FieldListPrintSheet";
 import { EmptyState, GradeBadge, Spinner, StatusBadge, VehicleBadge } from "./ui";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { DATA_STATUS_LABEL, GRADE_LABEL } from "@/lib/constants";
@@ -18,6 +19,7 @@ import { candidateMapLinks } from "@/lib/map-links";
 import { FIELD_NOTES_EVENT, hasVisitRecord, readFieldNotes, type FieldNotes } from "@/lib/field-notes";
 import { exportFileNameOf, requestExport, saveBlobAsFile } from "@/lib/export-download";
 import { fieldProgressLabel, fieldProgressOf, fieldProgressText, visitBadgeOf } from "@/lib/field-progress";
+import { fieldSheetRowsOf, fieldSheetSummaryText } from "@/lib/field-sheet";
 import {
   FIELD_SORT_OPTIONS,
   matchesTownFilter,
@@ -76,6 +78,8 @@ export function ReportsView() {
   const [downloadNote, setDownloadNote] = useState<string | null>(null);
   /** 브라우저에 저장된 현장 방문 기록 (대시보드 드로어에서 저장한 기록도 이어받는다) */
   const [fieldNotes, setFieldNotes] = useState<FieldNotes>({});
+  /** 목록 점검표 인쇄/PDF 문서를 열었는가 (인쇄 대화상자를 닫으면 되돌아온다) */
+  const [printList, setPrintList] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -267,6 +271,11 @@ export function ReportsView() {
   const fieldProgress = fieldProgressOf(filtered, fieldNotes);
   const fieldProgressSummary = fieldProgressText(fieldProgress);
 
+  // 목록 점검표 — 지금 필터·동선·정렬 그대로의 순서를 A4 여러 장에 나눠 담는다.
+  const sheetRows = useMemo(() => fieldSheetRowsOf(filtered, fieldNotes), [filtered, fieldNotes]);
+  const sheetSummary = fieldSheetSummaryText(sheetRows);
+  const closePrintList = useCallback(() => setPrintList(false), []);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4 no-print">
@@ -407,10 +416,20 @@ export function ReportsView() {
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
-            className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[12px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+            onClick={() => setPrintList(true)}
+            disabled={filtered.length === 0}
+            title={`지금 필터·동선·정렬 그대로 후보 ${filtered.length}건을 A4 점검표로 인쇄합니다 — 인쇄 대화상자에서 “PDF로 저장”을 고르면 PDF가 됩니다`}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[12px] font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
           >
-            인쇄
+            🖨 목록 점검표 인쇄 / PDF
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            title="지금 화면의 표를 그대로 인쇄합니다(브라우저 인쇄 설정에 따라 여러 장)"
+            className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink"
+          >
+            표 그대로 인쇄
           </button>
           <FieldNotesBackup compact />
         </div>
@@ -476,6 +495,7 @@ export function ReportsView() {
                   현장 기록 {recordCount}건(방문일·주차·체크·사진 장수·메모)도 함께 담깁니다 — 사진 원본은 제외
                 </div>
               ) : null}
+              <div className="mt-0.5 text-[10.5px] text-ink-faint">목록 점검표: {sheetSummary}</div>
               {downloadNote ? <div className="mt-0.5 text-[10.5px] text-amber-300/90">{downloadNote}</div> : null}
             </div>
           </div>
@@ -661,6 +681,14 @@ export function ReportsView() {
           신고 전 관할 시군구청 농지 담당 부서에서 지목·이용 현황을 확인하세요.
         </div>
       </div>
+
+      <FieldListPrintSheet
+        open={printList}
+        rows={sheetRows}
+        filterLabels={filterLabels}
+        generatedAt={generatedAt}
+        onDone={closePrintList}
+      />
 
       <CandidateDrawer candidate={selected} onClose={() => setSelected(null)} />
     </div>
