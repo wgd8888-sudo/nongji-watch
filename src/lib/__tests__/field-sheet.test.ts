@@ -112,7 +112,7 @@ describe("field-sheet 점검표 줄", () => {
     expect(row.name).toBe("천씨씨커피 진천덕산점");
     expect(row.hasName).toBe(true);
     expect(row.nameSource).toBe("permit");
-    expect(row.placeText).toBe("진천군 용몽리 379");
+    expect(row.placeText).toBe("진천군 덕산읍 용몽리 379");
     expect(row.score).toBe(61);
     expect(row.gradeLabel).toBe("우선 확인");
     expect(row.vehicleTier).toBe("high");
@@ -187,7 +187,14 @@ describe("field-sheet 점검표 줄", () => {
 
   it("주소에서 지번 줄을 만들 수 없으면 주소를 쓴다", () => {
     expect(
-      sheetPlaceTextOf({ sigunguName: "", legalDongName: "", jibun: "", address: "충북 진천군 덕산읍 용몽리 379" }),
+      sheetPlaceTextOf({
+        sigunguName: "",
+        sigunguCode: "",
+        legalDongName: "",
+        legalDongCode: "",
+        jibun: "",
+        address: "충북 진천군 덕산읍 용몽리 379",
+      }),
     ).toBe("충북 진천군 덕산읍 용몽리 379");
   });
 
@@ -214,8 +221,9 @@ describe("field-sheet 페이지 나눔", () => {
     const pages = fieldSheetPagesOf(rows);
     expect(FIELD_SHEET_ROWS_PER_PAGE).toBe(14);
     expect(pages).toHaveLength(6);
-    expect(pages[0].rows).toHaveLength(14);
-    expect(pages[5].rows).toHaveLength(3);
+    // 첫 장은 읍면 묶음 머리글 한 줄을 쓰므로 13건, 나머지 장은 14건
+    expect(pages[0].rows).toHaveLength(13);
+    expect(pages[5].rows).toHaveLength(8);
     expect(pages.map((page) => page.total)).toEqual([6, 6, 6, 6, 6, 6]);
     const flattened = pages.flatMap((page) => page.rows.map((row) => row.id));
     expect(flattened).toEqual(rows.map((row) => row.id));
@@ -229,8 +237,8 @@ describe("field-sheet 페이지 나눔", () => {
   });
 
   it("페이지당 건수를 바꾸면 장수가 따라 바뀐다", () => {
-    expect(fieldSheetPagesOf(rows, 10)).toHaveLength(8);
-    expect(fieldSheetPagesOf(rows, 20)[0].rows).toHaveLength(20);
+    expect(fieldSheetPagesOf(rows, 10)).toHaveLength(9);
+    expect(fieldSheetPagesOf(rows, 20)[0].rows).toHaveLength(19);
     expect(fieldSheetPagesOf(rows, 1)).toHaveLength(73);
   });
 
@@ -350,21 +358,44 @@ describe("field-sheet 읍면 구분", () => {
       Array.from({ length: 20 }, (_, index) => townCandidate(`${index + 1}`, "43750", "진천군", "진천읍", "읍내리")),
     );
     const pages = fieldSheetPagesOf(rows, 14);
+    expect(pages[0].rows).toHaveLength(13);
     const secondGroups = fieldSheetTownGroupsOf(pages[1], rows);
     expect(secondGroups).toHaveLength(1);
     expect(secondGroups[0].continued).toBe(true);
-    expect(secondGroups[0].firstNo).toBe(15);
+    expect(secondGroups[0].firstNo).toBe(14);
     expect(secondGroups[0].lastNo).toBe(20);
-    expect(secondGroups[0].count).toBe(6);
-    expect(fieldSheetTownGroupTextOf(secondGroups[0])).toBe("진천군 진천읍 (앞 페이지에서 이어짐) · 15–20번 (6건)");
+    expect(secondGroups[0].count).toBe(7);
+    expect(fieldSheetTownGroupTextOf(secondGroups[0])).toBe("진천군 진천읍 (앞 페이지에서 이어짐) · 14–20번 (7건)");
     expect(fieldSheetTownGroupsOf(pages[0], rows)[0].continued).toBe(false);
   });
 
-  it("한 줄짜리 묶음은 범위 대신 번호 하나로 적고, 빈 페이지에는 머리글이 없다", () => {
+  it("한 건짜리 읍면은 묶음 머리글을 두지 않고, 머리글 문구는 범위로 적는다", () => {
     const rows = fieldSheetRowsOf([townCandidate("1", "43750", "진천군", "진천읍", "읍내리")]);
     const page = fieldSheetPagesOf(rows)[0];
-    expect(fieldSheetTownGroupTextOf(fieldSheetTownGroupsOf(page, rows)[0])).toBe("진천군 진천읍 · 1번 (1건)");
+    expect(fieldSheetTownGroupsOf(page, rows)).toEqual([]);
+    expect(fieldSheetTownGroupTextOf({ label: "진천군 진천읍", firstNo: 3, lastNo: 3, count: 1, continued: false })).toBe(
+      "진천군 진천읍 · 3번 (1건)",
+    );
     expect(fieldSheetTownGroupsOf({ page: 1, total: 1, rows: [] }, [])).toEqual([]);
+  });
+
+  it("읍면이 자주 바뀌는 목록도 머리글 줄을 세어 한 장을 넘치지 않는다", () => {
+    const towns = ["진천읍", "덕산읍"];
+    const rows = fieldSheetRowsOf(
+      Array.from({ length: 20 }, (_, index) =>
+        townCandidate(`${index + 1}`, "43750", "진천군", towns[Math.floor(index / 2) % 2], "읍내리"),
+      ),
+    );
+    const pages = fieldSheetPagesOf(rows, 14);
+    let headTotal = 0;
+    for (const page of pages) {
+      const heads = fieldSheetTownGroupsOf(page, rows).length;
+      headTotal += heads;
+      expect(page.rows.length + heads).toBeLessThanOrEqual(14);
+    }
+    expect(headTotal).toBeGreaterThan(0);
+    expect(pages.flatMap((page) => page.rows.map((row) => row.id))).toEqual(rows.map((row) => row.id));
+    expect(new Set(pages.flatMap((page) => page.rows.map((row) => row.id))).size).toBe(20);
   });
 
   it("읍면을 못 찾은 후보는 '기타'로 묶고 시군구를 붙이지 않는다", () => {
@@ -373,5 +404,24 @@ describe("field-sheet 읍면 구분", () => {
     expect(row.townLabel).toBe("기타");
     expect(fieldSheetTownGroupLabelOf(row)).toBe("기타");
     expect(fieldSheetTownCountsOf([row])).toEqual([{ key: "43750:#unknown", label: "기타", count: 1 }]);
+  });
+
+  it("지번 줄에 읍면을 넣고, 법정동 이름이 이미 읍면·동을 담고 있으면 두 번 적지 않는다", () => {
+    const rural = fieldSheetRowOf(townCandidate("1", "43750", "진천군", "덕산읍", "용몽리"), undefined, 1);
+    expect(rural.placeText).toBe("진천군 덕산읍 용몽리 379");
+    const city = fieldSheetRowOf(
+      candidate({
+        id: "C",
+        sigunguName: "서울특별시",
+        sigunguCode: "11230",
+        legalDongName: "신사동",
+        legalDongCode: "1123051000",
+        jibun: "123-4",
+        address: "서울특별시 관악구 신사동 123-4",
+      }),
+      undefined,
+      2,
+    );
+    expect(city.placeText).toBe("서울특별시 신사동 123-4");
   });
 });

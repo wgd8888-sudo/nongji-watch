@@ -94,12 +94,20 @@ function shortDate(day: string | null | undefined): string {
   return match ? `${match[2]}-${match[3]}` : text;
 }
 
-/** 지번 칸 — `진천군 덕산읍 용몽리 379` (법정동 이름에 읍면이 없으면 주소에서 앞부분을 붙인다) */
+/** 지번 칸 — `진천군 덕산읍 용몽리 379` (법정동 이름에 읍면이 없으면 주소에서 찾아 넣는다) */
 export function sheetPlaceTextOf(
-  candidate: Pick<Candidate, "sigunguName" | "legalDongName" | "jibun" | "address">,
+  candidate: Pick<
+    Candidate,
+    "sigunguName" | "sigunguCode" | "legalDongName" | "legalDongCode" | "jibun" | "address"
+  >,
 ): string {
-  const head = [candidate.sigunguName, candidate.legalDongName].map((value) => (value ?? "").trim()).filter(Boolean);
-  const parts = [...head, (candidate.jibun ?? "").trim()].filter(Boolean);
+  const sigungu = (candidate.sigunguName ?? "").trim();
+  const legalDong = (candidate.legalDongName ?? "").trim();
+  const town = townOf(candidate).label;
+  // 읍면 이름이 법정동 이름 안에 이미 있으면(`덕산읍`) 두 번 적지 않는다.
+  const townPart =
+    town && town !== "기타" && (sigungu || legalDong) && !legalDong.includes(town) ? town : "";
+  const parts = [sigungu, townPart, legalDong, (candidate.jibun ?? "").trim()].filter(Boolean);
   if (parts.length > 0) return parts.join(" ");
   return (candidate.address ?? "").trim();
 }
@@ -217,6 +225,10 @@ export function normalizeRowsPerPage(rowsPerPage: unknown = FIELD_SHEET_ROWS_PER
  * 점검표를 A4 페이지 단위로 나눈다.
  * 순서는 넘겨받은 순서 그대로이고, 후보를 빠뜨리거나 겹쳐 넣지 않는다.
  * 후보가 없으면 빈 배열(인쇄할 페이지가 없다).
+ *
+ * 페이지 용량은 **줄(line) 기준**이다 — 읍면 묶음 머리글도 한 줄을 쓰므로, 머리글이 많이 붙는 날에도
+ * 한 장을 넘치지 않고 다음 장으로 넘어간다(머리글을 세지 않으면 14건 + 머리글로 한 장이 넘쳐
+ * 빈 페이지가 생겼다).
  */
 export function fieldSheetPagesOf(
   rows: readonly FieldSheetRow[],
@@ -225,12 +237,30 @@ export function fieldSheetPagesOf(
   const list = Array.isArray(rows) ? rows : [];
   if (list.length === 0) return [];
   const perPage = normalizeRowsPerPage(rowsPerPage);
-  const total = Math.ceil(list.length / perPage);
-  return Array.from({ length: total }, (_, index) => ({
-    page: index + 1,
-    total,
-    rows: list.slice(index * perPage, (index + 1) * perPage),
-  }));
+  const runSizes = fieldSheetTownRunSizesOf(list);
+  const isRunStart = (index: number) => index === 0 || list[index].townKey !== list[index - 1].townKey;
+  const headLines = (index: number) =>
+    isRunStart(index) && runSizes[index] >= FIELD_SHEET_TOWN_GROUP_MIN_ROWS ? 1 : 0;
+  const continuedLines = (index: number) =>
+    index > 0 && !isRunStart(index) && runSizes[index] >= FIELD_SHEET_TOWN_GROUP_MIN_ROWS ? 1 : 0;
+  const chunks: FieldSheetRow[][] = [];
+  let current: FieldSheetRow[] = [];
+  let lines = 0;
+  list.forEach((row, index) => {
+    let cost = 1 + headLines(index);
+    if (current.length > 0 && lines + cost > perPage) {
+      chunks.push(current);
+      current = [];
+      lines = 0;
+      // 새 장 첫 줄 앞에는 이어짐 머리글이 붙으므로 그 줄도 센다
+      cost = 1 + continuedLines(index);
+    }
+    current.push(row);
+    lines += cost;
+  });
+  if (current.length > 0) chunks.push(current);
+  const total = chunks.length;
+  return chunks.map((chunk, index) => ({ page: index + 1, total, rows: chunk }));
 }
 
 /** 인쇄물 페이지 표기 — `1 / 6쪽` */
@@ -290,6 +320,24 @@ export function fieldSheetTownSummaryText(rows: readonly FieldSheetRow[]): strin
   return `동선 ${counts.length}곳 — ${parts.join(" · ")}`;
 }
 
+/** 같은 읍면이 이만큼 이어질 때만 묶음 머리글을 둔다(한 건짜리 읍면은 지번 줄의 읍면으로 충분) */
+export const FIELD_SHEET_TOWN_GROUP_MIN_ROWS = 2;
+
+/** 줄마다 같은 읍면이 몇 건 이어지는지 (묶음 크기) */
+function fieldSheetTownRunSizesOf(rows: readonly FieldSheetRow[]): number[] {
+  const list = Array.isArray(rows) ? rows : [];
+  const sizes = list.map(() => 0);
+  let start = 0;
+  for (let index = 1; index <= list.length; index += 1) {
+    if (index === list.length || list[index].townKey !== list[start].townKey) {
+      const size = index - start;
+      for (let cursor = start; cursor < index; cursor += 1) sizes[cursor] = size;
+      start = index;
+    }
+  }
+  return sizes;
+}
+
 /** 점검표 한 페이지 안의 읍면 묶음 머리글 */
 export interface FieldSheetTownGroup {
   /** `진천군 덕산읍` */
@@ -312,6 +360,7 @@ export function fieldSheetTownGroupLabelOf(row: FieldSheetRow): string {
 
 /**
  * 한 페이지의 읍면 묶음 머리글을 만든다.
+ * 같은 읍면이 `FIELD_SHEET_TOWN_GROUP_MIN_ROWS`건 이상 이어지는 묶음만 넣고,
  * 페이지 첫 줄이 앞 페이지의 묶음과 이어지면 `continued: true`로 표시해 “(앞 페이지에서 이어짐)”을 붙인다.
  * `allRows`는 전체 목록(페이지 나누기 전) — 앞 줄을 찾아 이어짐을 판단한다. 없으면 이 페이지 안에서만 판단한다.
  */
@@ -322,22 +371,29 @@ export function fieldSheetTownGroupsOf(
   const rows = Array.isArray(page?.rows) ? page.rows : [];
   const all = Array.isArray(allRows) && allRows.length > 0 ? allRows : rows;
   const groups: FieldSheetTownGroup[] = [];
-  rows.forEach((row, index) => {
-    const previous = index > 0 ? rows[index - 1] : all[row.no - 2];
-    const sameAsPrevious = Boolean(previous) && previous!.townKey === row.townKey;
-    const label = fieldSheetTownGroupLabelOf(row);
-    const last = groups[groups.length - 1];
-    if (index === 0) {
-      groups.push({ label, firstNo: row.no, lastNo: row.no, count: 1, continued: sameAsPrevious });
-      return;
+  let start = 0;
+  const closeRun = (end: number) => {
+    const count = end - start;
+    if (count <= 0) return;
+    const first = rows[start];
+    const previous = start > 0 ? rows[start - 1] : all[first.no - 2];
+    const continued = Boolean(previous) && previous!.townKey === first.townKey;
+    // 이 페이지 안에서 시작해 끝나는 한 건짜리 묶음은 지번 줄의 읍면으로 충분하다.
+    if (!continued && count < FIELD_SHEET_TOWN_GROUP_MIN_ROWS) return;
+    groups.push({
+      label: fieldSheetTownGroupLabelOf(first),
+      firstNo: first.no,
+      lastNo: rows[end - 1].no,
+      count,
+      continued,
+    });
+  };
+  for (let index = 1; index <= rows.length; index += 1) {
+    if (index === rows.length || rows[index].townKey !== rows[start].townKey) {
+      closeRun(index);
+      start = index;
     }
-    if (sameAsPrevious && last) {
-      last.lastNo = row.no;
-      last.count += 1;
-      return;
-    }
-    groups.push({ label, firstNo: row.no, lastNo: row.no, count: 1, continued: false });
-  });
+  }
   return groups;
 }
 
