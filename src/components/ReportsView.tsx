@@ -19,7 +19,7 @@ import { candidateMapLinks } from "@/lib/map-links";
 import { FIELD_NOTES_EVENT, hasVisitRecord, readFieldNotes, type FieldNotes } from "@/lib/field-notes";
 import { exportFileNameOf, requestExport, saveBlobAsFile } from "@/lib/export-download";
 import { fieldProgressLabel, fieldProgressOf, fieldProgressText, visitBadgeOf } from "@/lib/field-progress";
-import { fieldSheetRowsOf, fieldSheetSummaryText } from "@/lib/field-sheet";
+import { fieldSheetRowsOf, fieldSheetSummaryText, fieldSheetTownSummaryText } from "@/lib/field-sheet";
 import {
   FIELD_SORT_OPTIONS,
   matchesTownFilter,
@@ -274,6 +274,7 @@ export function ReportsView() {
   // 목록 점검표 — 지금 필터·동선·정렬 그대로의 순서를 A4 여러 장에 나눠 담는다.
   const sheetRows = useMemo(() => fieldSheetRowsOf(filtered, fieldNotes), [filtered, fieldNotes]);
   const sheetSummary = fieldSheetSummaryText(sheetRows);
+  const sheetTownSummary = fieldSheetTownSummaryText(sheetRows);
   const closePrintList = useCallback(() => setPrintList(false), []);
 
   return (
@@ -495,7 +496,11 @@ export function ReportsView() {
                   현장 기록 {recordCount}건(방문일·주차·체크·사진 장수·메모)도 함께 담깁니다 — 사진 원본은 제외
                 </div>
               ) : null}
-              <div className="mt-0.5 text-[10.5px] text-ink-faint">목록 점검표: {sheetSummary}</div>
+              <div className="mt-0.5 text-[10.5px] text-ink-faint">
+                목록 점검표: {sheetSummary}
+                {sheetTownSummary ? ` · ${sheetTownSummary}` : ""}
+                {sheetTownSummary ? " — 인쇄물은 읍면마다 묶음 머리글이 붙습니다" : ""}
+              </div>
               {downloadNote ? <div className="mt-0.5 text-[10.5px] text-amber-300/90">{downloadNote}</div> : null}
             </div>
           </div>

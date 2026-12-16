@@ -5,6 +5,7 @@ import { candidateCoordinate, coordSourceText } from "./coords";
 import { adjacentProfileOf, adjacentProfileText, adjacentRiskText } from "./adjacent-risk";
 import { adjacentEmphasisKeys, FIELD_CHECK_ITEMS_COUNT } from "./field-report";
 import { fieldPhotosOf, hasVisitRecord, type FieldNote, type FieldNotes } from "./field-notes";
+import { townOf } from "./field-plan";
 import { VEHICLE_TIER_TEXT, vehicleProfileOf, type VehicleTier } from "./priority";
 
 /**
@@ -18,6 +19,8 @@ import { VEHICLE_TIER_TEXT, vehicleProfileOf, type VehicleTier } from "./priorit
  * - 화면(ReportsView)과 테스트가 같은 문구를 쓰도록 순수 함수만 둔다(브라우저 저장소·인쇄 API 없음).
  * - 현장 기록은 브라우저에만 있으므로 넘겨받은 `FieldNotes`를 읽기만 한다.
  * - 좌표·인접 정황이 없는 후보는 값을 지어내지 않고 `-`로 둔다.
+ * - 여러 읍면이 섞인 목록은 읍면별로 묶어 머리글을 넣는다(`fieldSheetTownGroupsOf`). 종이를 들고
+ *   움직일 때 “여기서부터 덕산읍”이 보이지 않으면 같은 동네 후보를 페이지마다 다시 찾아야 했다.
  */
 
 /** A4 한 장에 담는 후보 수 (간략 체크 칸에 손으로 표시할 여유를 남긴 값) */
@@ -54,6 +57,10 @@ export interface FieldSheetRow {
   sigunguName: string;
   legalDongName: string;
   jibun: string;
+  /** 읍면 묶음 키 (`시군구코드:읍면`) — 점검표에서 같은 동네를 묶는 기준 */
+  townKey: string;
+  /** 읍면 이름 (`덕산읍`, 도시 지역은 동 이름, 못 찾으면 `기타`) */
+  townLabel: string;
   /** `진천군 덕산읍 용몽리 379` — 지번 칸 한 줄 */
   placeText: string;
   address: string;
@@ -133,6 +140,7 @@ export function fieldSheetRowOf(
   const display = resolveDisplayName(candidate);
   const vehicle = vehicleProfileOf(candidate);
   const profile = adjacentProfileOf(candidate);
+  const town = townOf(candidate);
   const coord = candidateCoordinate(candidate);
   const point = coord ? coordTextOf(coord.lat, coord.lng) : null;
   const visitText = sheetVisitTextOf(note);
@@ -148,6 +156,8 @@ export function fieldSheetRowOf(
     sigunguName: candidate.sigunguName,
     legalDongName: candidate.legalDongName,
     jibun: candidate.jibun,
+    townKey: town.key,
+    townLabel: town.label,
     placeText: sheetPlaceTextOf(candidate),
     address: candidate.address ?? "",
     score: candidate.score?.score ?? 0,
@@ -226,4 +236,114 @@ export function fieldSheetPagesOf(
 /** 인쇄물 페이지 표기 — `1 / 6쪽` */
 export function fieldSheetPageLabelOf(page: FieldSheetPage): string {
   return `${page.page} / ${page.total}쪽`;
+}
+
+/** 점검표의 읍면 묶음 하나 (요약용) */
+export interface FieldSheetTownCount {
+  key: string;
+  /** 표시 이름 — 같은 이름의 읍면이 두 시군구에 있으면 `진천군 덕산읍` */
+  label: string;
+  count: number;
+}
+
+/**
+ * 지금 목록의 읍면별 후보 수 — 목록에 처음 나온 순서를 지킨다(화면·필터 순서와 같게).
+ * 같은 이름의 읍면이 두 시군구에 있으면(`신사동`) 시군구를 붙여 구분한다.
+ */
+export function fieldSheetTownCountsOf(rows: readonly FieldSheetRow[]): FieldSheetTownCount[] {
+  const list = Array.isArray(rows) ? rows : [];
+  const counts = new Map<string, { label: string; sigungu: string; count: number }>();
+  for (const row of list) {
+    const label = (row.townLabel ?? "").trim() || "기타";
+    const key = row.townKey || `${row.sigunguName ?? ""}:${label}`;
+    const current = counts.get(key);
+    if (current) {
+      current.count += 1;
+    } else {
+      counts.set(key, { label, sigungu: (row.sigunguName ?? "").trim(), count: 1 });
+    }
+  }
+  const labelCounts = new Map<string, number>();
+  for (const value of counts.values()) {
+    labelCounts.set(value.label, (labelCounts.get(value.label) ?? 0) + 1);
+  }
+  return [...counts.entries()].map(([key, value]) => ({
+    key,
+    label: (labelCounts.get(value.label) ?? 0) > 1 && value.sigungu ? `${value.sigungu} ${value.label}` : value.label,
+    count: value.count,
+  }));
+}
+
+/** 요약에 이름을 다 적는 읍면 수 — 넘으면 `외 N곳`으로 접는다 */
+export const FIELD_SHEET_TOWN_PREVIEW = 6;
+
+/**
+ * 머리말의 동선 요약 — `동선 3곳 — 진천읍 12 · 덕산읍 6 · 생극면 4`
+ * 한 읍면만 있는 목록에서는 비우고(null), 필터 줄만 두어 머리말을 늘리지 않는다.
+ */
+export function fieldSheetTownSummaryText(rows: readonly FieldSheetRow[]): string | null {
+  const counts = fieldSheetTownCountsOf(rows);
+  if (counts.length <= 1) return null;
+  const head = counts.slice(0, FIELD_SHEET_TOWN_PREVIEW).map((town) => `${town.label} ${town.count}`);
+  const rest = counts.length - head.length;
+  const parts = rest > 0 ? [...head, `외 ${rest}곳`] : head;
+  return `동선 ${counts.length}곳 — ${parts.join(" · ")}`;
+}
+
+/** 점검표 한 페이지 안의 읍면 묶음 머리글 */
+export interface FieldSheetTownGroup {
+  /** `진천군 덕산읍` */
+  label: string;
+  /** 이 페이지 안 묶음의 첫 줄·끝 줄 번호 (목록 번호 그대로) */
+  firstNo: number;
+  lastNo: number;
+  count: number;
+  /** 앞 페이지에서 이어지는 묶음인가 */
+  continued: boolean;
+}
+
+/** 묶음 머리글에 쓰는 이름 — `진천군 덕산읍` (`기타`는 그대로) */
+export function fieldSheetTownGroupLabelOf(row: FieldSheetRow): string {
+  const label = (row.townLabel ?? "").trim() || "기타";
+  const sigungu = (row.sigunguName ?? "").trim();
+  if (!sigungu || label === "기타") return label;
+  return `${sigungu} ${label}`;
+}
+
+/**
+ * 한 페이지의 읍면 묶음 머리글을 만든다.
+ * 페이지 첫 줄이 앞 페이지의 묶음과 이어지면 `continued: true`로 표시해 “(앞 페이지에서 이어짐)”을 붙인다.
+ * `allRows`는 전체 목록(페이지 나누기 전) — 앞 줄을 찾아 이어짐을 판단한다. 없으면 이 페이지 안에서만 판단한다.
+ */
+export function fieldSheetTownGroupsOf(
+  page: FieldSheetPage,
+  allRows?: readonly FieldSheetRow[],
+): FieldSheetTownGroup[] {
+  const rows = Array.isArray(page?.rows) ? page.rows : [];
+  const all = Array.isArray(allRows) && allRows.length > 0 ? allRows : rows;
+  const groups: FieldSheetTownGroup[] = [];
+  rows.forEach((row, index) => {
+    const previous = index > 0 ? rows[index - 1] : all[row.no - 2];
+    const sameAsPrevious = Boolean(previous) && previous!.townKey === row.townKey;
+    const label = fieldSheetTownGroupLabelOf(row);
+    const last = groups[groups.length - 1];
+    if (index === 0) {
+      groups.push({ label, firstNo: row.no, lastNo: row.no, count: 1, continued: sameAsPrevious });
+      return;
+    }
+    if (sameAsPrevious && last) {
+      last.lastNo = row.no;
+      last.count += 1;
+      return;
+    }
+    groups.push({ label, firstNo: row.no, lastNo: row.no, count: 1, continued: false });
+  });
+  return groups;
+}
+
+/** 묶음 머리글 문구 — `진천군 덕산읍 · 1–12번 (12건)` / 이어짐이면 `(앞 페이지에서 이어짐)`을 붙인다 */
+export function fieldSheetTownGroupTextOf(group: FieldSheetTownGroup): string {
+  const head = group.continued ? `${group.label} (앞 페이지에서 이어짐)` : group.label;
+  const range = group.firstNo === group.lastNo ? `${group.firstNo}번` : `${group.firstNo}–${group.lastNo}번`;
+  return `${head} · ${range} (${group.count}건)`;
 }

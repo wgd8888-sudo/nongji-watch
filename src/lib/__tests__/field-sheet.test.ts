@@ -3,11 +3,17 @@ import {
   FIELD_SHEET_CHECK_BOXES,
   FIELD_SHEET_MAX_ROWS_PER_PAGE,
   FIELD_SHEET_ROWS_PER_PAGE,
+  FIELD_SHEET_TOWN_PREVIEW,
   fieldSheetPageLabelOf,
   fieldSheetPagesOf,
   fieldSheetRowOf,
   fieldSheetRowsOf,
   fieldSheetSummaryText,
+  fieldSheetTownCountsOf,
+  fieldSheetTownGroupLabelOf,
+  fieldSheetTownGroupTextOf,
+  fieldSheetTownGroupsOf,
+  fieldSheetTownSummaryText,
   normalizeRowsPerPage,
   sheetPlaceTextOf,
   sheetVisitTextOf,
@@ -256,5 +262,116 @@ describe("field-sheet 머리말 요약", () => {
     });
     const rows = fieldSheetRowsOf([candidate({ id: "A" }), candidate({ id: "B" }), calm], notes);
     expect(fieldSheetSummaryText(rows)).toBe("후보 3건 · 미방문 2건 · 방문 1건 · 체크만 1건 · 인접 정황 2건");
+  });
+});
+
+function townCandidate(id: string, sigunguCode: string, sigunguName: string, town: string, legalDong: string) {
+  return candidate({
+    id,
+    sigunguCode,
+    sigunguName,
+    legalDongCode: `${sigunguCode}25330`,
+    legalDongName: legalDong,
+    address: `충청북도 ${sigunguName} ${town} ${legalDong} ${id}번지`,
+  });
+}
+
+describe("field-sheet 읍면 구분", () => {
+  it("점검표 줄이 주소에서 읍면을 찾아 담는다", () => {
+    const row = fieldSheetRowOf(candidate(), undefined, 1);
+    expect(row.townLabel).toBe("덕산읍");
+    expect(row.townKey).toBe("43750:덕산읍");
+  });
+
+  it("읍면별 후보 수를 목록에 처음 나온 순서로 센다", () => {
+    const rows = fieldSheetRowsOf([
+      townCandidate("1", "43750", "진천군", "덕산읍", "용몽리"),
+      townCandidate("2", "43750", "진천군", "진천읍", "읍내리"),
+      townCandidate("3", "43750", "진천군", "덕산읍", "구암리"),
+    ]);
+    expect(fieldSheetTownCountsOf(rows)).toEqual([
+      { key: "43750:덕산읍", label: "덕산읍", count: 2 },
+      { key: "43750:진천읍", label: "진천읍", count: 1 },
+    ]);
+  });
+
+  it("같은 이름의 읍면이 두 시군구에 있으면 시군구를 붙여 구분한다", () => {
+    const rows = fieldSheetRowsOf([
+      townCandidate("1", "43750", "진천군", "덕산읍", "용몽리"),
+      townCandidate("2", "43770", "음성군", "덕산읍", "수회리"),
+    ]);
+    expect(fieldSheetTownCountsOf(rows).map((town) => town.label)).toEqual(["진천군 덕산읍", "음성군 덕산읍"]);
+  });
+
+  it("한 읍면만 있는 목록은 동선 요약을 만들지 않고, 여러 곳이면 건수와 함께 적는다", () => {
+    expect(fieldSheetTownSummaryText([])).toBeNull();
+    expect(fieldSheetTownSummaryText(fieldSheetRowsOf([candidate({ id: "A" }), candidate({ id: "B" })]))).toBeNull();
+
+    const rows = fieldSheetRowsOf([
+      townCandidate("1", "43750", "진천군", "덕산읍", "용몽리"),
+      townCandidate("2", "43750", "진천군", "진천읍", "읍내리"),
+      townCandidate("3", "43750", "진천군", "진천읍", "성석리"),
+      townCandidate("4", "43770", "음성군", "생극면", "신양리"),
+    ]);
+    expect(fieldSheetTownSummaryText(rows)).toBe("동선 3곳 — 덕산읍 1 · 진천읍 2 · 생극면 1");
+  });
+
+  it("읍면이 많으면 여섯 곳까지 적고 나머지는 '외 N곳'으로 접는다", () => {
+    const towns = ["덕산읍", "진천읍", "대소읍", "생극면", "음성읍", "금왕읍", "맹동면", "소이면"];
+    const rows = fieldSheetRowsOf(
+      towns.map((town, index) => townCandidate(`${index + 1}`, "43750", "진천군", town, "용몽리")),
+    );
+    const text = fieldSheetTownSummaryText(rows) ?? "";
+    expect(FIELD_SHEET_TOWN_PREVIEW).toBe(6);
+    expect(text.startsWith("동선 8곳 — ")).toBe(true);
+    expect(text).toContain("덕산읍 1");
+    expect(text.endsWith("외 2곳")).toBe(true);
+  });
+
+  it("한 페이지 안에서 읍면이 바뀌는 자리에 묶음 머리글을 둔다", () => {
+    const rows = fieldSheetRowsOf([
+      townCandidate("1", "43750", "진천군", "덕산읍", "용몽리"),
+      townCandidate("2", "43750", "진천군", "덕산읍", "구암리"),
+      townCandidate("3", "43750", "진천군", "진천읍", "읍내리"),
+      townCandidate("4", "43750", "진천군", "진천읍", "성석리"),
+      townCandidate("5", "43750", "진천군", "진천읍", "장관리"),
+    ]);
+    const [page] = fieldSheetPagesOf(rows);
+    const groups = fieldSheetTownGroupsOf(page, rows);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toEqual({ label: "진천군 덕산읍", firstNo: 1, lastNo: 2, count: 2, continued: false });
+    expect(groups[1]).toEqual({ label: "진천군 진천읍", firstNo: 3, lastNo: 5, count: 3, continued: false });
+    expect(fieldSheetTownGroupTextOf(groups[0])).toBe("진천군 덕산읍 · 1–2번 (2건)");
+    expect(fieldSheetTownGroupTextOf(groups[1])).toBe("진천군 진천읍 · 3–5번 (3건)");
+  });
+
+  it("페이지 경계에서 이어지는 묶음은 '앞 페이지에서 이어짐'으로 표시하고 줄 수도 이어진다", () => {
+    const rows = fieldSheetRowsOf(
+      Array.from({ length: 20 }, (_, index) => townCandidate(`${index + 1}`, "43750", "진천군", "진천읍", "읍내리")),
+    );
+    const pages = fieldSheetPagesOf(rows, 14);
+    const secondGroups = fieldSheetTownGroupsOf(pages[1], rows);
+    expect(secondGroups).toHaveLength(1);
+    expect(secondGroups[0].continued).toBe(true);
+    expect(secondGroups[0].firstNo).toBe(15);
+    expect(secondGroups[0].lastNo).toBe(20);
+    expect(secondGroups[0].count).toBe(6);
+    expect(fieldSheetTownGroupTextOf(secondGroups[0])).toBe("진천군 진천읍 (앞 페이지에서 이어짐) · 15–20번 (6건)");
+    expect(fieldSheetTownGroupsOf(pages[0], rows)[0].continued).toBe(false);
+  });
+
+  it("한 줄짜리 묶음은 범위 대신 번호 하나로 적고, 빈 페이지에는 머리글이 없다", () => {
+    const rows = fieldSheetRowsOf([townCandidate("1", "43750", "진천군", "진천읍", "읍내리")]);
+    const page = fieldSheetPagesOf(rows)[0];
+    expect(fieldSheetTownGroupTextOf(fieldSheetTownGroupsOf(page, rows)[0])).toBe("진천군 진천읍 · 1번 (1건)");
+    expect(fieldSheetTownGroupsOf({ page: 1, total: 1, rows: [] }, [])).toEqual([]);
+  });
+
+  it("읍면을 못 찾은 후보는 '기타'로 묶고 시군구를 붙이지 않는다", () => {
+    const bare = candidate({ id: "X", sigunguName: "진천군", legalDongName: "", legalDongCode: "", address: "" });
+    const row = fieldSheetRowOf(bare, undefined, 1);
+    expect(row.townLabel).toBe("기타");
+    expect(fieldSheetTownGroupLabelOf(row)).toBe("기타");
+    expect(fieldSheetTownCountsOf([row])).toEqual([{ key: "43750:#unknown", label: "기타", count: 1 }]);
   });
 });

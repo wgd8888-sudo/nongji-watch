@@ -130,7 +130,9 @@ describe("시군구 담당 부서·대표전화", () => {
       const contact = regionContactOf(name);
       expect(contact.matched, name).toBe(true);
       expect(contact.phone, name).toMatch(/^(0\d{1,2}-\d{2,4}(-\d{4})?|1[5-9]\d{2}-\d{4})$/);
-      expect(regionContactLine(contact)).toContain(contact.phone ?? "");
+      // 수신처 한 줄은 부서 직통번호가 있으면 그 번호를 쓴다(없으면 대표전화)
+      const call = contact.departmentPhone ?? contact.phone;
+      expect(regionContactLine(contact), name).toContain(call ?? "");
     }
   });
 
@@ -161,6 +163,75 @@ describe("민원 초안의 수신처", () => {
     const draft = buildComplaintDraft(candidate({ sigunguName: "아무군" }));
     expect(draft.agency).toBe("아무군청 대표전화 · 농지 담당 부서 문의");
     expect(draft.body).not.toContain("— 농지 담당");
+  });
+});
+
+describe("인접 지역(충북·경기 동남부) 연락처", () => {
+  it("증평군은 농업유통과 농정기획팀 직통번호를 쓴다", () => {
+    const jeungpyeong = regionContactOf("증평군");
+    expect(jeungpyeong.matched).toBe(true);
+    expect(jeungpyeong.agency).toBe("증평군청");
+    expect(jeungpyeong.department).toBe("농업유통과 농정기획팀");
+    expect(jeungpyeong.departmentPhone).toBe("043-835-3712");
+    expect(regionContactLine(jeungpyeong)).toBe("증평군청 농업유통과 농정기획팀 (043-835-3712)");
+    expect(regionContactNote(jeungpyeong)).toContain("043-835-3114");
+    expect(regionContactOf("증평").departmentPhone).toBe("043-835-3712");
+  });
+
+  it("괴산군은 신속민원과 인허가팀(농지전용)으로 연결한다", () => {
+    const goesan = regionContactOf("괴산군");
+    expect(goesan.matched).toBe(true);
+    expect(goesan.department).toBe("신속민원과 인허가팀");
+    expect(goesan.departmentPhone).toBe("043-830-3742");
+    expect(regionContactLine(goesan)).toBe("괴산군청 신속민원과 인허가팀 (043-830-3742)");
+    expect(regionContactNote(goesan)).toContain("043-830-3744");
+    expect(regionContactOf("괴산").departmentPhone).toBe("043-830-3742");
+  });
+
+  it("청주시는 농업정책과 농지관리팀 직통번호를 쓴다", () => {
+    const cheongju = regionContactOf("청주시");
+    expect(cheongju.department).toBe("농업정책과 농지관리팀");
+    expect(cheongju.departmentPhone).toBe("043-201-2141");
+    expect(cheongju.phone).toBe("043-201-0001");
+    expect(regionContactLine(cheongju)).toBe("청주시청 농업정책과 농지관리팀 (043-201-2141)");
+    expect(regionContactNote(cheongju)).toContain("043-201-2142");
+  });
+
+  it("이천시는 허가과 농지전용허가 번호로 연결한다", () => {
+    const icheon = regionContactOf("이천시");
+    expect(icheon.matched).toBe(true);
+    expect(icheon.agency).toBe("이천시청");
+    expect(icheon.department).toBe("허가과");
+    expect(icheon.departmentPhone).toBe("031-644-2482");
+    expect(icheon.phone).toBe("031-644-2000");
+    expect(regionContactLine(icheon)).toBe("이천시청 허가과 (031-644-2482)");
+    expect(regionContactNote(icheon)).toContain("031-644-2653");
+    expect(regionContactOf("이천").departmentPhone).toBe("031-644-2482");
+  });
+
+  it("안성시는 농업정책과 농지관리팀 직통번호를 쓴다", () => {
+    const anseong = regionContactOf("안성시");
+    expect(anseong.matched).toBe(true);
+    expect(anseong.department).toBe("농업정책과 농지관리팀");
+    expect(anseong.departmentPhone).toBe("031-678-2531");
+    expect(anseong.phone).toBe("031-678-2114");
+    expect(regionContactLine(anseong)).toBe("안성시청 농업정책과 농지관리팀 (031-678-2531)");
+    expect(regionContactNote(anseong)).toContain("031-678-2532");
+  });
+
+  it("보강한 지역은 민원 초안 수신처도 실제 부서·번호로 채운다", () => {
+    const draft = buildComplaintDraft(candidate({ sigunguName: "이천시" }));
+    expect(draft.agency).toBe("이천시청 허가과 (031-644-2482)");
+    expect(draft.body).toContain("031-644-2482");
+    const goesan = buildComplaintDraft(candidate({ sigunguName: "괴산군" }));
+    expect(goesan.agency).toBe("괴산군청 신속민원과 인허가팀 (043-830-3742)");
+  });
+
+  it("확인하지 못한 지역(여주시)은 번호를 지어내지 않고 폴백으로 남긴다", () => {
+    const yeoju = regionContactOf("여주시");
+    expect(yeoju.matched).toBe(false);
+    expect(yeoju.phone).toBeNull();
+    expect(regionContactLine(yeoju)).toBe("여주시청 대표전화 · 농지 담당 부서 문의");
   });
 });
 

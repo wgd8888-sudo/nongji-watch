@@ -441,6 +441,23 @@ body {
     white-space: nowrap;
   }
 
+  /* 읍면 묶음 머리글 — 페이지 안에서 동네가 바뀌는 자리에 전체 폭 한 줄로 넣는다(그리드 대신 block). */
+  .field-list-print-root .sheet-town-row {
+    display: block;
+    background: #f2f2f2 !important;
+    border-bottom: 0.5pt solid #999;
+    break-after: avoid;
+  }
+
+  .field-list-print-root .sheet-town-row > span {
+    display: block;
+    padding: 2pt 3pt;
+    border-right: 0;
+    font-size: 7pt;
+    font-weight: 700;
+    color: #111 !important;
+  }
+
   .field-list-print-root .sheet-no {
     font-family: var(--font-mono);
     font-size: 7pt;
