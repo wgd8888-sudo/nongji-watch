@@ -235,6 +235,83 @@ describe("인접 지역(충북·경기 동남부) 연락처", () => {
   });
 });
 
+describe("인접 지역(충북 북부·경기 남부) 연락처", () => {
+  it("충주시는 허가민원과 농지관리팀 직통번호를 쓴다", () => {
+    const chungju = regionContactOf("충주시");
+    expect(chungju.matched).toBe(true);
+    expect(chungju.agency).toBe("충주시청");
+    expect(chungju.department).toBe("허가민원과 농지관리팀");
+    expect(chungju.departmentPhone).toBe("043-850-1740");
+    expect(chungju.phone).toBe("043-120");
+    expect(regionContactLine(chungju)).toBe("충주시청 허가민원과 농지관리팀 (043-850-1740)");
+    expect(regionContactNote(chungju)).toContain("043-850-1741");
+    expect(regionContactNote(chungju)).toContain("043-850-1743");
+    expect(regionContactOf("충주").departmentPhone).toBe("043-850-1740");
+  });
+
+  it("제천시는 신속허가과 농지관리팀으로 연결한다", () => {
+    const jecheon = regionContactOf("제천시");
+    expect(jecheon.matched).toBe(true);
+    expect(jecheon.department).toBe("신속허가과 농지관리팀");
+    expect(jecheon.departmentPhone).toBe("043-641-6811");
+    expect(jecheon.phone).toBe("043-641-5114");
+    expect(regionContactLine(jecheon)).toBe("제천시청 신속허가과 농지관리팀 (043-641-6811)");
+    expect(regionContactNote(jecheon)).toContain("043-641-6812");
+    expect(regionContactNote(jecheon)).toContain("043-641-6814");
+  });
+
+  it("단양군은 농업축산과 농업정책팀(농지)으로 연결한다", () => {
+    const danyang = regionContactOf("단양군");
+    expect(danyang.matched).toBe(true);
+    expect(danyang.department).toBe("농업축산과 농업정책팀");
+    expect(danyang.departmentPhone).toBe("043-420-2701");
+    expect(regionContactLine(danyang)).toBe("단양군청 농업축산과 농업정책팀 (043-420-2701)");
+    expect(regionContactNote(danyang)).toContain("043-420-2704");
+    expect(regionContactNote(danyang)).toContain("043-420-2705");
+  });
+
+  it("경기 광주·양평·가평은 새로 등록해 농지 담당 팀 직통번호를 쓴다", () => {
+    const gj = regionContactOf("광주시");
+    expect(gj.matched).toBe(true);
+    expect(gj.agency).toBe("광주시청");
+    expect(gj.department).toBe("도시개발과 농지관리팀");
+    expect(gj.departmentPhone).toBe("031-760-2630");
+    expect(gj.phone).toBe("031-760-2000");
+    expect(regionContactLine(gj)).toBe("광주시청 도시개발과 농지관리팀 (031-760-2630)");
+    expect(regionContactNote(gj)).toContain("031-760-4712");
+
+    const yp = regionContactOf("양평군");
+    expect(yp.matched).toBe(true);
+    expect(yp.department).toBe("허가과 허가1팀");
+    expect(yp.departmentPhone).toBe("031-770-2601");
+    expect(regionContactLine(yp)).toBe("양평군청 허가과 허가1팀 (031-770-2601)");
+    expect(regionContactNote(yp)).toContain("031-770-3417");
+    expect(regionContactOf("양평").phone).toBe("031-770-2114");
+
+    const gp = regionContactOf("가평군");
+    expect(gp.matched).toBe(true);
+    expect(gp.department).toBe("허가과 농지허가팀");
+    expect(gp.departmentPhone).toBe("031-580-4776");
+    expect(regionContactLine(gp)).toBe("가평군청 허가과 농지허가팀 (031-580-4776)");
+    expect(regionContactNote(gp)).toContain("031-580-4777");
+    expect(regionContactOf("가평").departmentPhone).toBe("031-580-4776");
+  });
+
+  it("충북 북부·경기 남부 후보는 민원 초안 수신처도 실제 부서·번호로 채운다", () => {
+    const chungju = buildComplaintDraft(candidate({ sigunguName: "충주시" }));
+    expect(chungju.agency).toBe("충주시청 허가민원과 농지관리팀 (043-850-1740)");
+    expect(chungju.body).toContain("043-850-1740");
+
+    const gapyeong = buildComplaintDraft(candidate({ sigunguName: "가평군" }));
+    expect(gapyeong.agency).toBe("가평군청 허가과 농지허가팀 (031-580-4776)");
+
+    const report = buildFieldReport(candidate({ sigunguName: "양평군" }), {
+      generatedAt: "2026-12-17T02:10:00.000Z",
+    });
+    expect(report.markdown).toContain("- 수신: 양평군청 허가과 허가1팀 (031-770-2601)");
+  });
+});
+
 describe("인접 지역(세종·대전·충남) 연락처", () => {
   it("세종·대전은 공식 민원콜센터 번호로 연결한다", () => {
     const sejong = regionContactOf("세종특별자치시");

@@ -50,8 +50,25 @@ import {
 } from "@/lib/field-notes";
 import { PRIORITY_GROUP_LABEL, priorityGroupOf, priorityIndexOf, priorityReasonOf, vehicleProfileOf } from "@/lib/priority";
 import { adjacentProfileOf, adjacentProfileText, adjacentProfileTitle, adjacentRiskText } from "@/lib/adjacent-risk";
+import { drawerArrowStepOf, type DrawerKeyTarget, type DrawerNavigationPosition } from "@/lib/drawer-nav";
 
-export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate | null; onClose: () => void }) {
+/** 드로어 위·아래 이동 버튼에 넘기는 값 (지금 필터·정렬된 목록 기준) */
+export interface DrawerNavigation {
+  position: DrawerNavigationPosition;
+  onPrev: () => void;
+  onNext: () => void;
+}
+
+export function CandidateDrawer({
+  candidate,
+  onClose,
+  navigation,
+}: {
+  candidate: Candidate | null;
+  onClose: () => void;
+  /** 이전/다음 후보 이동 — 목록에 없으면 넘기지 않는다(버튼을 그리지 않음) */
+  navigation?: DrawerNavigation | null;
+}) {
   /** 후보 ID별 현장 방문 기록 (체크·방문일·주차·메모) — 브라우저 localStorage에 자동 저장 */
   const [notes, setNotes] = useState<FieldNotes>({});
   const [notesReady, setNotesReady] = useState(false);
@@ -65,6 +82,11 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const [showDraft, setShowDraft] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
+  /** 드로어 본문 스크롤 — 이전/다음으로 넘어가면 맨 위부터 본다 */
+  const scrollRef = useRef<HTMLElement | null>(null);
+  /** 키보드 처리에서 최신 이동 정보를 쓰기 위한 참조(이펙트 재등록 줄이기) */
+  const navigationRef = useRef<DrawerNavigation | null | undefined>(navigation);
+  navigationRef.current = navigation;
 
   // 처음 열 때 저장된 기록을 읽는다 (서버 렌더 단계에서는 localStorage 접근 없음)
   useEffect(() => {
@@ -92,15 +114,30 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
     setPhotoNotice(null);
     setPhotoProgress(null);
     setPreviewPhoto(null);
+    scrollRef.current?.scrollTo?.({ top: 0 });
   }, [candidate?.id]);
 
   useEffect(() => {
     if (!candidate) return;
     const handler = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      // 사진 크게 보기 가 열려 있으면 그것만 닫는다.
-      if (previewPhoto) setPreviewPhoto(null);
-      else onClose();
+      if (event.key === "Escape") {
+        // 사진 크게 보기 가 열려 있으면 그것만 닫는다.
+        if (previewPhoto) setPreviewPhoto(null);
+        else onClose();
+        return;
+      }
+      // ←/→ 로 이전·다음 후보로 이동한다(검색어·메모를 입력 중일 때는 커서 이동만).
+      const step = drawerArrowStepOf(event.key, event.target as unknown as DrawerKeyTarget | null);
+      if (!step) return;
+      const nav = navigationRef.current;
+      if (!nav) return;
+      if (step === "prev" && nav.position.hasPrev) {
+        event.preventDefault();
+        nav.onPrev();
+      } else if (step === "next" && nav.position.hasNext) {
+        event.preventDefault();
+        nav.onNext();
+      }
     };
     document.addEventListener("keydown", handler);
     document.body.style.overflow = "hidden";
@@ -265,7 +302,10 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
         onClick={onClose}
         className="absolute inset-0 bg-black/60 backdrop-blur-sm"
       />
-      <aside className="animate-in relative flex h-full w-full max-w-[600px] flex-col overflow-y-auto border-l border-line bg-panel">
+      <aside
+        ref={scrollRef}
+        className="animate-in relative flex h-full w-full max-w-[600px] flex-col overflow-y-auto border-l border-line bg-panel"
+      >
         <div className="sticky top-0 z-10 border-b border-line-soft bg-panel/95 px-6 py-5 backdrop-blur">
           <div className="flex items-start justify-between gap-4">
             <div>
@@ -297,6 +337,31 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
               </button>
             </div>
           </div>
+          {navigation ? (
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-line-soft pt-3 print:hidden">
+              <button
+                type="button"
+                onClick={navigation.onPrev}
+                disabled={!navigation.position.hasPrev}
+                title="이전 후보 (←)"
+                className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <span aria-hidden>◀</span> 이전
+              </button>
+              <span className="mono text-[11px] text-ink-faint" aria-label={`${navigation.position.total}건 중 ${navigation.position.index}번째`}>
+                {navigation.position.label}
+              </span>
+              <button
+                type="button"
+                onClick={navigation.onNext}
+                disabled={!navigation.position.hasNext}
+                title="다음 후보 (→)"
+                className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                다음 <span aria-hidden>▶</span>
+              </button>
+            </div>
+          ) : null}
         </div>
 
         <div className="space-y-7 px-6 py-6">
@@ -1006,6 +1071,27 @@ export function CandidateDrawer({ candidate, onClose }: { candidate: Candidate |
             ) : null}
           </div>
         </div>
+        {navigation ? (
+          <div className="sticky bottom-0 z-10 mt-auto flex items-center gap-2 border-t border-line-soft bg-panel/95 px-6 py-3 backdrop-blur print:hidden">
+            <button
+              type="button"
+              onClick={navigation.onPrev}
+              disabled={!navigation.position.hasPrev}
+              className="flex-1 rounded-lg border border-line px-3 py-2 text-[12px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              ◀ 이전
+            </button>
+            <span className="mono shrink-0 text-[11px] text-ink-faint">{navigation.position.label}</span>
+            <button
+              type="button"
+              onClick={navigation.onNext}
+              disabled={!navigation.position.hasNext}
+              className="flex-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[12px] font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:border-line disabled:bg-transparent disabled:text-ink-faint disabled:opacity-40"
+            >
+              다음 ▶
+            </button>
+          </div>
+        ) : null}
       </aside>
       {previewPhoto ? (
         <div

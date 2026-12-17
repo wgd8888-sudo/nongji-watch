@@ -20,6 +20,7 @@ import { FIELD_NOTES_EVENT, hasVisitRecord, readFieldNotes, type FieldNotes } fr
 import { exportFileNameOf, requestExport, saveBlobAsFile } from "@/lib/export-download";
 import { fieldProgressLabel, fieldProgressOf, fieldProgressText, visitBadgeOf } from "@/lib/field-progress";
 import { fieldSheetRowsOf, fieldSheetSummaryText, fieldSheetTownSummaryText } from "@/lib/field-sheet";
+import { drawerPositionOf } from "@/lib/drawer-nav";
 import {
   FIELD_SORT_OPTIONS,
   matchesTownFilter,
@@ -276,6 +277,25 @@ export function ReportsView() {
   const sheetSummary = fieldSheetSummaryText(sheetRows);
   const sheetTownSummary = fieldSheetTownSummaryText(sheetRows);
   const closePrintList = useCallback(() => setPrintList(false), []);
+
+  // 드로어 이전/다음 — 지금 리포트 목록(필터·정렬·점검표와 같은 순서)의 순서를 그대로 따른다.
+  const drawerNavigation = useMemo(() => {
+    if (!selected) return null;
+    const position = drawerPositionOf(filtered, selected.id);
+    if (!position) return null;
+    const pick = (id: string | null) => (id ? filtered.find((candidate) => candidate.id === id) ?? null : null);
+    return {
+      position,
+      onPrev: () => {
+        const next = pick(position.prevId);
+        if (next) setSelected(next);
+      },
+      onNext: () => {
+        const next = pick(position.nextId);
+        if (next) setSelected(next);
+      },
+    };
+  }, [selected, filtered]);
 
   return (
     <div className="space-y-6">
@@ -695,7 +715,7 @@ export function ReportsView() {
         onDone={closePrintList}
       />
 
-      <CandidateDrawer candidate={selected} onClose={() => setSelected(null)} />
+      <CandidateDrawer candidate={selected} onClose={() => setSelected(null)} navigation={drawerNavigation} />
     </div>
   );
 }

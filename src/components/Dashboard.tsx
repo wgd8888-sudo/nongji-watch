@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Candidate, DataMode, DataStatus, Region, RegionSyncView, RunSummary } from "@/lib/types";
 import { CandidateDrawer } from "./CandidateDrawer";
 import { FieldNotesBackup } from "./FieldNotesBackup";
@@ -52,6 +52,8 @@ import {
   resolveDisplayName,
   type NameFilter,
 } from "@/lib/display-name";
+import { drawerPositionOf } from "@/lib/drawer-nav";
+import { dashboardFilterStateOf, dashboardFiltersFromSearch, dashboardFiltersToQuery } from "@/lib/dashboard-url";
 
 interface CandidatesResponse {
   candidates: Candidate[];
@@ -107,6 +109,10 @@ export function Dashboard() {
   /** 브라우저에 저장된 현장 방문 기록 (드로어에서 저장하면 이벤트로 다시 읽는다) */
   const [fieldNotes, setFieldNotes] = useState<FieldNotes>({});
   const [query, setQuery] = useState("");
+  /** 주소(URL)의 필터를 한 번 읽었는가 — 읽기 전에는 주소를 덮어쓰지 않는다 */
+  const [urlReady, setUrlReady] = useState(false);
+  /** 주소에 담겨 온 지역 필터 (설정 목록이 기본 지역으로 덮어쓰지 않게) */
+  const urlRegionRef = useRef<string[] | null>(null);
 
   const [baseDate, setBaseDate] = useState(todayISO());
   const [months, setMonths] = useState(18);
@@ -157,6 +163,58 @@ export function Dashboard() {
     };
   }, []);
 
+  // 주소에 담아 온 필터를 한 번 읽어 화면 상태로 옮긴다(새로고침·/reports에서 돌아올 때).
+  useEffect(() => {
+    const initial = dashboardFiltersFromSearch(window.location.search);
+    urlRegionRef.current = initial.regions.length > 0 ? initial.regions : null;
+    if (initial.regions.length > 0) setRegionFilter(initial.regions);
+    if (initial.grades.length > 0) setGradeFilter(initial.grades);
+    if (initial.name !== "all") setNameFilter(initial.name);
+    if (initial.vehicleHighOnly) setVehicleHighOnly(true);
+    if (initial.adjacent) setAdjacentFilter(initial.adjacent);
+    if (initial.visit === "recorded") setVisitOnly(true);
+    else if (initial.visit === "unvisited") setUnvisitedOnly(true);
+    if (initial.town) setTownFilter(initial.town);
+    if (initial.sort !== "priority") setSortMode(initial.sort);
+    if (initial.query) setQuery(initial.query);
+    setUrlReady(true);
+  }, []);
+
+  // 화면 필터가 바뀔 때마다 주소를 같은 값으로 맞춘다 — 링크를 복사하거나 새로고침해도 보던 목록이 열린다.
+  // (히스토리를 쌓지 않는 replaceState — 뒤로 가기는 이전 페이지로 간다)
+  useEffect(() => {
+    if (!urlReady) return;
+    const state = dashboardFilterStateOf({
+      regions: regionFilter,
+      grades: gradeFilter,
+      name: nameFilter,
+      vehicleHighOnly,
+      adjacent: adjacentFilter,
+      visitOnly,
+      unvisitedOnly,
+      town: townFilter,
+      sort: sortMode,
+      query,
+    });
+    const qs = dashboardFiltersToQuery(state);
+    const url = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+    if (url !== `${window.location.pathname}${window.location.search}`) {
+      window.history.replaceState(null, "", url);
+    }
+  }, [
+    urlReady,
+    regionFilter,
+    gradeFilter,
+    nameFilter,
+    vehicleHighOnly,
+    adjacentFilter,
+    visitOnly,
+    unvisitedOnly,
+    townFilter,
+    sortMode,
+    query,
+  ]);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -185,7 +243,8 @@ export function Dashboard() {
           const active = data.regions.filter((r) => r.active).map((r) => r.code);
           if (active.length > 0) {
             setRunRegions(active);
-            setRegionFilter(active);
+            // 주소에 지역 필터가 담겨 있으면 그대로 둔다(새로고침해도 보던 지역 유지).
+            if (!urlRegionRef.current) setRegionFilter(active);
           }
         }
       })
@@ -503,6 +562,25 @@ export function Dashboard() {
       setExportingCsv(false);
     }
   }, [exportQuery, fieldNotes, filtered, fieldRecordCount]);
+
+  /** 지금 목록(필터·정렬) 기준의 드로어 이전/다음 이동 */
+  const drawerNavigation = useMemo(() => {
+    if (!selected) return null;
+    const position = drawerPositionOf(filtered, selected.id);
+    if (!position) return null;
+    const pick = (id: string | null) => (id ? filtered.find((candidate) => candidate.id === id) ?? null : null);
+    return {
+      position,
+      onPrev: () => {
+        const next = pick(position.prevId);
+        if (next) setSelected(next);
+      },
+      onNext: () => {
+        const next = pick(position.nextId);
+        if (next) setSelected(next);
+      },
+    };
+  }, [selected, filtered]);
 
   return (
     <div className="space-y-6">
@@ -1318,9 +1396,12 @@ export function Dashboard() {
         <b className="text-ink-dim">전(밭) 인접</b>은 밭이 바로 옆인 곳, <b className="text-ink-dim">경계 10m 이내</b>는
         대지 경계에 붙거나 10m 안에 필지가 있는 곳, <b className="text-ink-dim">대규모 1,000㎡↑</b>는
         넘어오는 면적이 큰 곳입니다. 목록의 주황 배지도 같은 정황을 짧게 보여 줍니다.
+        <b className="text-ink-dim"> 필터 유지</b>: 고른 필터는 주소에 함께 담겨 새로고침하거나 리포트에 다녀와도 그대로
+        열립니다. 드로어에서는 <b className="text-ink-dim">◀ 이전 / 다음 ▶</b>(키보드 ←/→)으로 지금 목록을 따라가며 한 건씩
+        확인하고 체크할 수 있습니다.
       </p>
 
-      <CandidateDrawer candidate={selected} onClose={() => setSelected(null)} />
+      <CandidateDrawer candidate={selected} onClose={() => setSelected(null)} navigation={drawerNavigation} />
     </div>
   );
 }
