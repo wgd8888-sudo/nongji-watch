@@ -123,6 +123,7 @@ describe("시군구 담당 부서·대표전화", () => {
       "화성시",
       "남양주시",
       "평택시",
+      "오산시",
       "파주시",
       "김포시",
     ];
@@ -232,6 +233,43 @@ describe("인접 지역(충북·경기 동남부) 연락처", () => {
     expect(yeoju.matched).toBe(false);
     expect(yeoju.phone).toBeNull();
     expect(regionContactLine(yeoju)).toBe("여주시청 대표전화 · 농지 담당 부서 문의");
+  });
+
+  it("평택시는 건축허가과 농지전용팀 직통번호를 쓴다", () => {
+    const pyeongtaek = regionContactOf("평택시");
+    expect(pyeongtaek.matched).toBe(true);
+    expect(pyeongtaek.agency).toBe("평택시청");
+    expect(pyeongtaek.department).toBe("건축허가과 농지전용팀");
+    expect(pyeongtaek.departmentPhone).toBe("031-8024-4191");
+    expect(pyeongtaek.phone).toBe("031-8024-5000");
+    expect(regionContactLine(pyeongtaek)).toBe("평택시청 건축허가과 농지전용팀 (031-8024-4191)");
+    expect(regionContactNote(pyeongtaek)).toContain("031-8024-4190");
+    expect(regionContactNote(pyeongtaek)).toContain("031-8024-4192");
+    expect(regionContactOf("평택").departmentPhone).toBe("031-8024-4191");
+  });
+
+  it("오산시는 도시농업과 농업정책팀(농지 사후관리)으로 연결한다", () => {
+    const osan = regionContactOf("오산시");
+    expect(osan.matched).toBe(true);
+    expect(osan.agency).toBe("오산시청");
+    expect(osan.department).toBe("도시농업과 농업정책팀");
+    expect(osan.departmentPhone).toBe("031-8036-7623");
+    expect(osan.phone).toBe("031-8036-8036");
+    expect(regionContactLine(osan)).toBe("오산시청 도시농업과 농업정책팀 (031-8036-7623)");
+    expect(regionContactNote(osan)).toContain("031-8036-7622");
+    expect(regionContactNote(osan)).toContain("031-8036-7626");
+    expect(regionContactNote(osan)).toContain("365일 24시간");
+    expect(regionContactOf("오산").departmentPhone).toBe("031-8036-7623");
+  });
+
+  it("평택·오산 후보는 민원 초안 수신처도 실제 부서·번호로 채운다", () => {
+    const pyeongtaek = buildComplaintDraft(candidate({ sigunguName: "평택시" }));
+    expect(pyeongtaek.agency).toBe("평택시청 건축허가과 농지전용팀 (031-8024-4191)");
+    expect(pyeongtaek.body).toContain("031-8024-4191");
+
+    const osan = buildComplaintDraft(candidate({ sigunguName: "오산시" }));
+    expect(osan.agency).toBe("오산시청 도시농업과 농업정책팀 (031-8036-7623)");
+    expect(osan.body).toContain("031-8036-7623");
   });
 });
 

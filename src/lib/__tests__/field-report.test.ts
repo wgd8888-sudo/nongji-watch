@@ -4,19 +4,25 @@ import {
   adjacentEmphasisKeys,
   adjacentRiskOf,
   agencyNameOf,
+  buildCivilComplaintDraft,
   buildComplaintDraft,
   buildFieldReport,
   EPEOPLE_URL,
   farmlandSummaryOf,
   fieldChecklist,
+  fieldObservationOf,
+  fieldParkingCountText,
   fieldReportFileName,
   FIELD_CHECK_GROUP_ORDER,
+  FIELD_OBSERVATION_LABELS,
   groupFieldChecklist,
   markChecklistInMarkdown,
   LAND_CATEGORY_CHECK_URL,
   PARKING_AREA_PER_CAR_M2,
   parkingEstimateOf,
+  sanitizeFieldMemoForComplaint,
   visitTipOf,
+  type FieldNoteInput,
 } from "../field-report";
 import type { Candidate, FarmlandParcel } from "../types";
 import { adjacentProfileOf } from "../adjacent-risk";
@@ -469,5 +475,157 @@ describe("인접 위험 정황 ↔ 체크리스트·민원 초안 연계", () =>
     expect(report.markdown).not.toContain("| 인접 위험 정황 |");
     expect(report.markdown).not.toContain("- 정황:");
     expect(report.notes.join("\n")).not.toContain("인접 위험 정황");
+  });
+});
+
+describe("현장 확인 기록 → 민원 초안 자동 연계", () => {
+  const fullNote: FieldNoteInput = {
+    // 일부러 체크리스트 화면 순서와 다르게 넣어 순서 정리를 확인한다
+    checkedKeys: ["photo-parcel", "parking", "paving", "fill-traces"],
+    visitDate: "2026-12-18",
+    parkingCount: "6",
+    memo: "간판 옆 빈 점포.\n건물 뒤 전(밭) 쪽에 차량 5대가 서 있었고 흙이 새로 덮여 있었다.",
+    photos: [{}, {}],
+  };
+
+  it("기록이 있으면 본문 3항에 방문일·주차·체크 정황·메모·사진을 넣고 절 번호를 이어 붙인다", () => {
+    const draft = buildComplaintDraft(candidate(), { note: fullNote });
+    expect(draft.body).toContain("3. 현장 확인 사항 (2026-12-18 방문)");
+    expect(draft.body).toContain("- 방문일: 2026-12-18");
+    expect(draft.body).toContain("- 현장 확인 동시 주차: 6대");
+    expect(draft.body).toContain(
+      "- 현장에서 확인된 정황: 성토(흙·골재 반입) 흔적, 아스콘·콘크리트·쇄석 새 포장 구간, 인접 농지에 주차된 차량, 인접 농지 방향 주차·야적 전경 촬영",
+    );
+    expect(draft.body).toContain("- 현장 메모:");
+    expect(draft.body).toContain("  - 간판 옆 빈 점포.");
+    expect(draft.body).toContain("  - 건물 뒤 전(밭) 쪽에 차량 5대가 서 있었고 흙이 새로 덮여 있었다.");
+    expect(draft.body).toContain("- 현장 사진: 2장 촬영(제출 시 별도 첨부)");
+    expect(draft.body).toContain("- 위 내용은 현장 방문 시 눈으로 확인한 사항이며, 실제 위반 여부는 담당 부서의 확인이 필요합니다.");
+
+    // 기존 절 번호가 밀리고 순서가 자연스럽게 이어진다
+    expect(draft.body).toContain("4. 확인 요청 사항");
+    expect(draft.body).toContain("5. 참고 자료");
+    expect(draft.body).not.toContain("3. 확인 요청 사항");
+    expect(draft.body).not.toContain("4. 참고 자료");
+    expect(draft.body.indexOf("2. 인접 농지 현황")).toBeLessThan(draft.body.indexOf("3. 현장 확인 사항"));
+    expect(draft.body.indexOf("3. 현장 확인 사항")).toBeLessThan(draft.body.indexOf("4. 확인 요청 사항"));
+    expect(draft.body.indexOf("4. 확인 요청 사항")).toBeLessThan(draft.body.indexOf("5. 참고 자료"));
+
+    // 요지와 요약 구조에도 반영된다
+    expect(draft.bullets[draft.bullets.length - 1]).toBe(
+      "현장 확인: 방문 2026-12-18 · 동시 주차 6대 · 확인 항목 4개 · 메모 있음 · 사진 2장",
+    );
+    expect(draft.fieldObservation).toMatchObject({
+      hasAny: true,
+      visitDate: "2026-12-18",
+      parkingCount: "6",
+      parkingText: "6대",
+      photoCount: 2,
+      memo: fullNote.memo,
+    });
+    expect(draft.fieldObservation?.checkedLabels).toHaveLength(4);
+
+    // 객관적 확인 요청 톤 유지 (법적 단정 없음)
+    expect(draft.body).not.toContain("위반입니다");
+    expect(draft.body).toContain("위반 여부를 단정하지 않습니다");
+  });
+
+  it("기록이 없으면 예전과 완전히 같은 초안을 만든다", () => {
+    const plain = buildComplaintDraft(candidate());
+    const emptyNote = buildComplaintDraft(candidate(), { note: null });
+    const emptyRecord = buildComplaintDraft(candidate(), {
+      note: { checkedKeys: [], visitDate: null, parkingCount: null, memo: "   ", photos: [] },
+    });
+    expect(emptyNote.body).toBe(plain.body);
+    expect(emptyRecord.body).toBe(plain.body);
+    expect(plain.body).not.toContain("현장 확인 사항");
+    expect(plain.body).toContain("3. 확인 요청 사항");
+    expect(plain.body).toContain("4. 참고 자료");
+    expect(plain.bullets.some((bullet) => bullet.startsWith("현장 확인:"))).toBe(false);
+    expect(plain.fieldObservation).toBeNull();
+    expect(buildCivilComplaintDraft(candidate(), null).body).toBe(plain.body);
+    expect(buildCivilComplaintDraft(candidate(), fullNote).body).toBe(
+      buildComplaintDraft(candidate(), { note: fullNote }).body,
+    );
+  });
+
+  it("방문일 없이 체크·주차만 있어도 날짜 없이 현장 확인 절을 넣는다", () => {
+    const draft = buildComplaintDraft(candidate(), {
+      note: { checkedKeys: ["parking"], visitDate: null, parkingCount: "5~6", memo: null, photos: [] },
+    });
+    expect(draft.body).toContain("3. 현장 확인 사항\n");
+    expect(draft.body).not.toContain("3. 현장 확인 사항 (");
+    expect(draft.body).not.toContain("- 방문일:");
+    expect(draft.body).toContain("- 현장 확인 동시 주차: 5~6");
+    expect(draft.body).toContain("- 현장에서 확인된 정황: 인접 농지에 주차된 차량");
+    expect(draft.bullets.some((bullet) => bullet === "현장 확인: 동시 주차 5~6 · 확인 항목 1개")).toBe(true);
+  });
+
+  it("현장 메모는 공백·제어문자를 정리하고 개인정보로 보이는 값을 마스킹한다", () => {
+    expect(sanitizeFieldMemoForComplaint("  첫 줄  \r\n\r\n\r\n  둘째\t줄  ")).toBe("첫 줄\n\n둘째 줄");
+    expect(sanitizeFieldMemoForComplaint("연락처 010-1234-5678, 주민 900101-1234567, a@b.co.kr")).toBe(
+      "연락처 [연락처 생략], 주민 [주민등록번호 생략], [이메일 생략]",
+    );
+    expect(sanitizeFieldMemoForComplaint("   ")).toBeNull();
+    expect(sanitizeFieldMemoForComplaint(null)).toBeNull();
+
+    const long = sanitizeFieldMemoForComplaint("가".repeat(700));
+    expect(long).not.toBeNull();
+    expect(long?.length).toBe(601);
+    expect(long?.endsWith("…")).toBe(true);
+
+    const draft = buildComplaintDraft(candidate(), {
+      note: { checkedKeys: [], visitDate: null, parkingCount: null, memo: "건물주 연락처 010-9999-8888", photos: [] },
+    });
+    expect(draft.body).toContain("- 현장 메모: 건물주 연락처 [연락처 생략]");
+    expect(draft.body).not.toContain("010-9999-8888");
+  });
+
+  it("사진만 있는 기록도 현장 사진 줄로 반영한다", () => {
+    const draft = buildComplaintDraft(candidate(), {
+      note: { checkedKeys: [], visitDate: null, parkingCount: null, memo: null, photos: [{}, {}] },
+    });
+    expect(draft.body).toContain("3. 현장 확인 사항\n");
+    expect(draft.body).toContain("- 현장 사진: 2장 촬영(제출 시 별도 첨부)");
+    expect(draft.bullets[draft.bullets.length - 1]).toBe("현장 확인: 사진 2장");
+  });
+
+  it("현장 기록을 리포트(.md·인쇄)에 넘기면 같은 초안 본문이 들어간다", () => {
+    const report = buildFieldReport(candidate(), {
+      generatedAt: "2026-12-18T02:10:00.000Z",
+      note: fullNote,
+    });
+    expect(report.fieldObservation?.visitDate).toBe("2026-12-18");
+    expect(report.draft.body).toContain("3. 현장 확인 사항 (2026-12-18 방문)");
+    expect(report.markdown).toContain("3. 현장 확인 사항 (2026-12-18 방문)");
+    expect(report.markdown).toContain("- 현장 확인 동시 주차: 6대");
+    expect(report.markdown).toContain(
+      "- 현장에서 확인된 정황: 성토(흙·골재 반입) 흔적, 아스콘·콘크리트·쇄석 새 포장 구간, 인접 농지에 주차된 차량, 인접 농지 방향 주차·야적 전경 촬영",
+    );
+    expect(report.markdown).toContain("- 현장 메모:");
+    expect(report.markdown).toContain(report.draft.body);
+
+    const blank = buildFieldReport(candidate(), { generatedAt: "2026-12-18T02:10:00.000Z" });
+    expect(blank.fieldObservation).toBeNull();
+    expect(blank.markdown).not.toContain("현장 확인 사항");
+  });
+
+  it("fieldObservationOf는 체크리스트 순서로 정리하고 17개 항목 모두 관찰 문구가 있다", () => {
+    const items = fieldChecklist(candidate());
+    expect(items.every((item) => typeof FIELD_OBSERVATION_LABELS[item.key] === "string")).toBe(true);
+
+    const observation = fieldObservationOf(
+      { checkedKeys: ["photo-front", "fill-traces", "unknown-key"], visitDate: "2026-12-18", parkingCount: "6", memo: "메모", photos: [] },
+      items,
+    );
+    expect(observation.checkedLabels).toEqual(["성토(흙·골재 반입) 흔적", "후보 건물 정면(간판) 촬영"]);
+    expect(observation.summaryText).toBe("방문 2026-12-18 · 동시 주차 6대 · 확인 항목 2개 · 메모 있음");
+    expect(observation.hasAny).toBe(true);
+
+    expect(fieldObservationOf(null, items).hasAny).toBe(false);
+    expect(fieldObservationOf({ visitDate: "2026/12/18" }, items).visitDate).toBeNull();
+    expect(fieldParkingCountText("5")).toBe("5대");
+    expect(fieldParkingCountText("5~6")).toBe("5~6");
+    expect(fieldParkingCountText("  ")).toBeNull();
   });
 });

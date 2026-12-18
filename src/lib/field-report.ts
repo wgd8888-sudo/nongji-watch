@@ -382,6 +382,8 @@ export interface ComplaintDraft {
   /** 인접 필지별 참고 링크 */
   parcels: ComplaintParcelLine[];
   links: MapLinks;
+  /** 현장 기록을 초안에 반영했을 때의 요약 (기록이 없으면 null) */
+  fieldObservation: FieldObservationSummary | null;
 }
 
 export interface FieldReportOptions {
@@ -389,6 +391,199 @@ export interface FieldReportOptions {
   generatedAt?: string;
   /** 현장 확인 담당자 이름 (초안에는 기재하지 않고 체크리스트 머리말에만 표시) */
   investigator?: string | null;
+  /**
+   * 현장 방문 기록(방문일·동시 주차 대수·체크 항목·현장 메모·사진 장수).
+   * 넘기면 민원 초안 본문에 “현장 확인 사항” 절이 들어가고, 없으면 예전 초안 그대로다.
+   */
+  note?: FieldNoteInput | null;
+}
+
+/**
+ * 민원 초안에 반영할 현장 기록의 최소 형태 (`FieldNote`와 호환).
+ * 순환 import를 피하려고 구조적 타입으로 둔다 — field-notes 가 field-report 를 가져간다.
+ */
+export interface FieldNoteInput {
+  checkedKeys?: string[] | null;
+  visitDate?: string | null;
+  parkingCount?: string | null;
+  memo?: string | null;
+  photos?: unknown[] | null;
+}
+
+/**
+ * 체크리스트 key → 민원 본문에 쓸 객관적 현장 관찰 문구.
+ * 체크리스트 항목(질문형)을 그대로 옮기지 않고, 확인된 정황을 사실 톤의 짧은 명사구로 정리한다.
+ */
+export const FIELD_OBSERVATION_LABELS: Readonly<Record<string, string>> = {
+  "fill-traces": "성토(흙·골재 반입) 흔적",
+  paving: "아스콘·콘크리트·쇄석 새 포장 구간",
+  "boundary-expand": "인접 필지까지 이어지는 포장·성토 구간",
+  parking: "인접 농지에 주차된 차량",
+  stockpile: "자재·폐기물·농기계 등 야적물",
+  "parking-facility": "농지 쪽 주차 유도선·차단기·안내판",
+  "access-road": "인접 농지로 이어지는 새 출입로",
+  structures: "농지 위 펜스·담장·컨테이너·창고 등 구조물",
+  drainage: "매립되었거나 위치가 바뀐 배수로·측구",
+  "parking-count": "동시 주차 대수 현장 확인",
+  "parking-location": "주차 위치(후보 대지 안/인접 농지 안) 구분",
+  "photo-front": "후보 건물 정면(간판) 촬영",
+  "photo-parcel": "인접 농지 방향 주차·야적 전경 촬영",
+  "photo-traces": "성토·포장 흔적 근접 촬영",
+  "photo-facility": "출입로·펜스 등 시설물 촬영",
+  "photo-location": "촬영 위치·시각 기록 확인",
+  "photo-compare": "지적도와 현장 경계 대조",
+};
+
+/**
+ * 현장 메모를 민원 본문에 넣기 전에 정리한다.
+ * - 줄바꿈·제어문자·과도한 공백을 정리한다.
+ * - 주민등록번호·전화번호·이메일처럼 개인정보로 보이는 값은 마스킹한다.
+ * - 너무 길면 600자에서 줄인다(초안 본문이 지나치게 길어지지 않게).
+ */
+export function sanitizeFieldMemoForComplaint(memo: string | null | undefined): string | null {
+  if (typeof memo !== "string") return null;
+  const cleaned = memo
+    .replace(/\r\n?/g, "\n")
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (!cleaned) return null;
+  const redacted = cleaned
+    .replace(/\b\d{6}\s?[-–]\s?\d{7}\b/g, "[주민등록번호 생략]")
+    .replace(/\b0\d{1,2}[-.\s]?\d{3,4}[-.\s]?\d{4}\b/g, "[연락처 생략]")
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[이메일 생략]");
+  return redacted.length > 600 ? `${redacted.slice(0, 600).trimEnd()}…` : redacted;
+}
+
+/** 동시 주차 대수 표기 — 숫자만 있으면 `6대`, 범위 표기(`5~6`)는 그대로 둔다. */
+export function fieldParkingCountText(count: string | null | undefined): string | null {
+  if (typeof count !== "string" && typeof count !== "number") return null;
+  const text = String(count).replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  return /^\d+$/.test(text) ? `${text}대` : text;
+}
+
+/** 민원 초안에 반영할 현장 확인 사항 요약 */
+export interface FieldObservationSummary {
+  /** 반영할 현장 기록이 하나라도 있는가 */
+  hasAny: boolean;
+  visitDate: string | null;
+  parkingCount: string | null;
+  /** 표기용 동시 주차 (`6대`) */
+  parkingText: string | null;
+  /** 체크리스트 순서대로 정리한 관찰 문구 */
+  checkedLabels: string[];
+  /** 정제·마스킹한 현장 메모 */
+  memo: string | null;
+  photoCount: number;
+  /** 요지(bullets)용 한 줄 요약 */
+  summaryText: string | null;
+}
+
+/**
+ * 현장 기록에서 민원 초안에 넣을 확인 사항을 뽑는다.
+ * - 체크 항목은 체크리스트 순서대로 정리한다(누른 순서가 아니라 화면 순서).
+ * - 방문일은 `YYYY-MM-DD` 형식만 받는다(잘못된 값은 넣지 않음).
+ */
+export function fieldObservationOf(
+  note: FieldNoteInput | null | undefined,
+  checklist: Pick<FieldCheckItem, "key" | "label">[] = [],
+): FieldObservationSummary {
+  const empty: FieldObservationSummary = {
+    hasAny: false,
+    visitDate: null,
+    parkingCount: null,
+    parkingText: null,
+    checkedLabels: [],
+    memo: null,
+    photoCount: 0,
+    summaryText: null,
+  };
+  if (!note) return empty;
+
+  const rawDate = typeof note.visitDate === "string" ? note.visitDate.trim() : "";
+  const visitDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null;
+  const rawParking =
+    typeof note.parkingCount === "string" || typeof note.parkingCount === "number"
+      ? String(note.parkingCount).trim()
+      : "";
+  const parkingCount = rawParking || null;
+  const parkingText = fieldParkingCountText(parkingCount);
+
+  const checkedSet = new Set(
+    (Array.isArray(note.checkedKeys) ? note.checkedKeys : [])
+      .filter((key): key is string => typeof key === "string")
+      .map((key) => key.trim())
+      .filter(Boolean),
+  );
+  const checkedLabels: string[] = [];
+  if (checklist.length > 0) {
+    for (const item of checklist) {
+      if (!checkedSet.has(item.key)) continue;
+      const label = FIELD_OBSERVATION_LABELS[item.key] ?? item.label.trim().replace(/[?？]+$/, "");
+      if (label && !checkedLabels.includes(label)) checkedLabels.push(label);
+    }
+  } else {
+    for (const key of checkedSet) {
+      const label = FIELD_OBSERVATION_LABELS[key] ?? key;
+      if (!checkedLabels.includes(label)) checkedLabels.push(label);
+    }
+  }
+
+  const memo = sanitizeFieldMemoForComplaint(note.memo ?? null);
+  const photoCount = Array.isArray(note.photos) ? note.photos.length : 0;
+  const hasAny = Boolean(visitDate || parkingText || checkedLabels.length > 0 || memo || photoCount > 0);
+  if (!hasAny) return empty;
+
+  const parts: string[] = [];
+  if (visitDate) parts.push(`방문 ${visitDate}`);
+  if (parkingText) parts.push(`동시 주차 ${parkingText}`);
+  if (checkedLabels.length > 0) parts.push(`확인 항목 ${checkedLabels.length}개`);
+  if (memo) parts.push("메모 있음");
+  if (photoCount > 0) parts.push(`사진 ${photoCount}장`);
+
+  return {
+    hasAny: true,
+    visitDate,
+    parkingCount,
+    parkingText,
+    checkedLabels,
+    memo,
+    photoCount,
+    summaryText: parts.join(" · "),
+  };
+}
+
+/** 민원 본문 3항(현장 확인 사항)에 들어갈 줄 — 반영할 기록이 없으면 빈 배열 */
+function fieldConfirmationLinesOf(observation: FieldObservationSummary): string[] {
+  if (!observation.hasAny) return [];
+  const lines: string[] = [];
+  lines.push(
+    `3. 현장 확인 사항${observation.visitDate ? ` (${observation.visitDate} 방문)` : ""}`,
+  );
+  if (observation.visitDate) lines.push(`- 방문일: ${observation.visitDate}`);
+  if (observation.parkingText) lines.push(`- 현장 확인 동시 주차: ${observation.parkingText}`);
+  if (observation.checkedLabels.length > 0) {
+    lines.push(`- 현장에서 확인된 정황: ${observation.checkedLabels.join(", ")}`);
+  }
+  if (observation.memo) {
+    const memoLines = observation.memo.split("\n").filter((line) => line.trim());
+    if (memoLines.length === 1) {
+      lines.push(`- 현장 메모: ${memoLines[0]}`);
+    } else if (memoLines.length > 1) {
+      lines.push("- 현장 메모:");
+      for (const line of memoLines) lines.push(`  - ${line}`);
+    }
+  }
+  if (observation.photoCount > 0) {
+    lines.push(`- 현장 사진: ${observation.photoCount}장 촬영(제출 시 별도 첨부)`);
+  }
+  lines.push("- 위 내용은 현장 방문 시 눈으로 확인한 사항이며, 실제 위반 여부는 담당 부서의 확인이 필요합니다.");
+  return lines;
 }
 
 function round1(value: number): number {
@@ -444,6 +639,13 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
         })`
       : farmlandSummaryOf(candidate);
 
+  // 현장 방문 기록이 있으면 민원 본문 3항(현장 확인 사항)과 요지에 반영한다.
+  const observation = fieldObservationOf(options.note, fieldChecklist(candidate));
+  const fieldLines = fieldConfirmationLinesOf(observation);
+  const hasFieldConfirmation = fieldLines.length > 0;
+  const requestSectionNo = hasFieldConfirmation ? 4 : 3;
+  const referenceSectionNo = hasFieldConfirmation ? 5 : 4;
+
   const bullets = [
     `대상: ${address} — ${candidate.mainUseName}${
       candidate.detailUseName ? ` / ${candidate.detailUseName}` : ""
@@ -455,6 +657,9 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
     "확인 요청: 인접 농지의 성토·포장 등 형질 변경, 차량 주차·야적, 농지전용 허가·지목 변경 이력",
     "요청 사유: 공개 데이터(건축인허가 · 인접 농지 · 지도 실영업) 교차 분석에서 현장 확인이 필요한 정황이 확인됨",
   ];
+  if (observation.hasAny && observation.summaryText) {
+    bullets.push(`현장 확인: ${observation.summaryText}`);
+  }
 
   const lines: string[] = [];
   lines.push("안녕하십니까.");
@@ -507,7 +712,12 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
   }
   lines.push("");
 
-  lines.push("3. 확인 요청 사항");
+  if (hasFieldConfirmation) {
+    lines.push(...fieldLines);
+    lines.push("");
+  }
+
+  lines.push(`${requestSectionNo}. 확인 요청 사항`);
   lines.push("- 위 인접 농지에 성토, 아스콘·쇄석 포장 등 형질 변경이 있었는지");
   lines.push("- 위 농지에 차량 주차 또는 자재·폐기물 야적이 이루어지고 있는지, 그 위치가 농지 경계 안인지");
   lines.push("- 위 시설의 출입로·주차장·펜스 등이 농지전용 허가(또는 신고) 없이 조성되었는지");
@@ -515,7 +725,7 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
   lines.push("- 위반 사항이 확인될 경우 담당 부서의 조치 계획과 안내를 받을 수 있는지");
   lines.push("");
 
-  lines.push("4. 참고 자료");
+  lines.push(`${referenceSectionNo}. 참고 자료`);
   lines.push(`- 담당 부서: ${agency}${contact.department ? " — 농지 담당" : ""}`);
   if (contactNote) lines.push(`- 연락 안내: ${contactNote}`);
   lines.push(`- 국민신문고(민원 신청): ${EPEOPLE_URL} — 위 본문을 그대로 붙여 넣어 접수할 수 있습니다.`);
@@ -549,7 +759,20 @@ export function buildComplaintDraft(candidate: Candidate, options: FieldReportOp
     body: lines.join("\n"),
     parcels: parcelLines,
     links,
+    fieldObservation: observation.hasAny ? observation : null,
   };
+}
+
+/**
+ * 현장 기록을 반영한 민원 초안을 바로 만드는 편의 함수.
+ * `buildComplaintDraft(candidate, { note })`와 같은 결과를 돌려준다.
+ * 기록이 없으면(null·undefined) 예전과 동일한 초안이 나온다.
+ */
+export function buildCivilComplaintDraft(
+  candidate: Candidate,
+  note?: FieldNoteInput | null,
+): ComplaintDraft {
+  return buildComplaintDraft(candidate, { note });
 }
 
 export interface FieldReport {
@@ -565,6 +788,8 @@ export interface FieldReport {
   risk: FieldRiskSummary | null;
   visitTip: string;
   draft: ComplaintDraft;
+  /** 현장 기록을 초안에 반영했을 때의 요약 (기록이 없으면 null) */
+  fieldObservation: FieldObservationSummary | null;
   links: MapLinks;
   fileName: string;
   markdown: string;
@@ -803,6 +1028,7 @@ export function buildFieldReport(candidate: Candidate, options: FieldReportOptio
     risk,
     visitTip,
     draft,
+    fieldObservation: draft.fieldObservation,
     links,
     fileName: fieldReportFileName(candidate, generatedAt),
     markdown: lines.join("\n"),

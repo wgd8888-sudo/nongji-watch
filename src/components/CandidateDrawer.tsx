@@ -82,6 +82,12 @@ export function CandidateDrawer({
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const [showDraft, setShowDraft] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
+  /** 민원 미리보기의 `제목 복사`·`본문 복사` 피드백 (2.2초 뒤 사라짐) */
+  const [draftCopy, setDraftCopy] = useState<{
+    kind: "title" | "body";
+    status: "copied" | "error";
+  } | null>(null);
+  const draftCopyTimer = useRef<number | null>(null);
   /** 드로어 본문 스크롤 — 이전/다음으로 넘어가면 맨 위부터 본다 */
   const scrollRef = useRef<HTMLElement | null>(null);
   /** 키보드 처리에서 최신 이동 정보를 쓰기 위한 참조(이펙트 재등록 줄이기) */
@@ -111,11 +117,23 @@ export function CandidateDrawer({
   useEffect(() => {
     setShowDraft(false);
     setCopyState("idle");
+    if (draftCopyTimer.current) {
+      window.clearTimeout(draftCopyTimer.current);
+      draftCopyTimer.current = null;
+    }
+    setDraftCopy(null);
     setPhotoNotice(null);
     setPhotoProgress(null);
     setPreviewPhoto(null);
     scrollRef.current?.scrollTo?.({ top: 0 });
   }, [candidate?.id]);
+
+  useEffect(
+    () => () => {
+      if (draftCopyTimer.current) window.clearTimeout(draftCopyTimer.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!candidate) return;
@@ -158,9 +176,10 @@ export function CandidateDrawer({
   const group = priorityGroupOf(candidate);
   const links = candidateMapLinks(candidate, { name: display.name });
   const coordinate = candidateCoordinate(candidate);
-  const fieldReport = buildFieldReport(candidate);
-  const site = siteAnalysisOf(candidate);
   const note = getFieldNote(notes, candidate.id);
+  // 현장 방문 기록(방문일·동시 주차·체크·메모)을 민원 초안 본문에도 반영한다.
+  const fieldReport = buildFieldReport(candidate, { note });
+  const site = siteAnalysisOf(candidate);
   const photos = fieldPhotosOf(note);
   const checkTotal = fieldReport.checklist.length;
   const noteSummary = fieldNoteSummary(note, checkTotal);
@@ -280,6 +299,33 @@ export function CandidateDrawer({
     } catch {
       setCopyState("error");
     }
+  };
+
+  const showDraftCopyFeedback = (kind: "title" | "body", status: "copied" | "error") => {
+    if (draftCopyTimer.current) window.clearTimeout(draftCopyTimer.current);
+    setDraftCopy({ kind, status });
+    if (status === "copied") {
+      draftCopyTimer.current = window.setTimeout(() => {
+        setDraftCopy(null);
+        draftCopyTimer.current = null;
+      }, 2200);
+    }
+  };
+
+  /** 국민신문고 제목·본문 칸에 바로 붙여 넣도록 각각 따로 복사한다. */
+  const copyDraftPart = async (kind: "title" | "body") => {
+    const text = kind === "title" ? fieldReport.draft.title : fieldReport.draft.body;
+    try {
+      await navigator.clipboard.writeText(text);
+      showDraftCopyFeedback(kind, "copied");
+    } catch {
+      showDraftCopyFeedback(kind, "error");
+    }
+  };
+
+  const draftCopyButtonLabel = (kind: "title" | "body", base: string) => {
+    if (!draftCopy || draftCopy.kind !== kind) return base;
+    return draftCopy.status === "copied" ? `${base}됨 ✓` : "복사 실패";
   };
 
   const downloadFieldReport = () => {
@@ -980,19 +1026,62 @@ export function CandidateDrawer({
             {showDraft ? (
               <div className="mt-3 overflow-hidden rounded-xl border border-line-soft bg-canvas/40">
                 <div className="border-b border-line-soft px-3 py-2 text-[11px] text-ink-faint">
-                  수신: {fieldReport.draft.agency} · 제목: {fieldReport.draft.title} · 제출:{" "}
-                  <a
-                    href={EPEOPLE_URL}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-emerald-300 hover:underline"
-                  >
-                    국민신문고
-                  </a>
-                  {regionContactNote(fieldReport.draft.contact) ? (
-                    <div className="mt-1 text-[10.5px] leading-relaxed text-ink-faint">
-                      {regionContactNote(fieldReport.draft.contact)}
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      수신: {fieldReport.draft.agency} · 제목: {fieldReport.draft.title} · 제출:{" "}
+                      <a
+                        href={EPEOPLE_URL}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-emerald-300 hover:underline"
+                      >
+                        국민신문고
+                      </a>
+                      {regionContactNote(fieldReport.draft.contact) ? (
+                        <div className="mt-1 text-[10.5px] leading-relaxed text-ink-faint">
+                          {regionContactNote(fieldReport.draft.contact)}
+                        </div>
+                      ) : null}
                     </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5 print:hidden">
+                      <button
+                        type="button"
+                        aria-label="민원 제목 복사"
+                        onClick={() => void copyDraftPart("title")}
+                        className="rounded-md border border-line px-2 py-1 text-[11px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink"
+                        title="국민신문고 제목 칸에 붙여 넣을 제목을 복사합니다"
+                      >
+                        {draftCopyButtonLabel("title", "제목 복사")}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="민원 본문 복사"
+                        onClick={() => void copyDraftPart("body")}
+                        className="rounded-md border border-line px-2 py-1 text-[11px] font-medium text-ink-dim hover:bg-white/5 hover:text-ink"
+                        title="국민신문고 본문 칸에 붙여 넣을 본문을 복사합니다"
+                      >
+                        {draftCopyButtonLabel("body", "본문 복사")}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mt-1 text-[10.5px] leading-relaxed text-ink-faint">
+                    {fieldReport.fieldObservation?.summaryText
+                      ? `현장 확인 기록 반영: ${fieldReport.fieldObservation.summaryText}`
+                      : "현장 방문 기록(방문일·동시 주차·체크·메모)을 입력하면 민원 초안에 ‘현장 확인 사항’으로 반영됩니다."}
+                  </div>
+                  {draftCopy ? (
+                    <p
+                      role="status"
+                      className={`mt-1 text-[10.5px] leading-relaxed ${
+                        draftCopy.status === "copied" ? "text-emerald-300" : "text-rose-300"
+                      }`}
+                    >
+                      {draftCopy.status === "copied"
+                        ? draftCopy.kind === "title"
+                          ? "제목을 복사했습니다 — 국민신문고 제목 칸에 붙여 넣으세요."
+                          : "본문을 복사했습니다 — 국민신문고 본문 칸에 붙여 넣으세요."
+                        : "클립보드에 복사하지 못했습니다. 본문을 직접 선택해 복사해 주세요."}
+                    </p>
                   ) : null}
                 </div>
                 <pre className="max-h-72 overflow-auto whitespace-pre-wrap px-3 py-2.5 text-[11px] leading-relaxed text-ink-dim">
