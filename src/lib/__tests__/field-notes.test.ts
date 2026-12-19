@@ -4,6 +4,10 @@ import {
   buildFieldNotesBackup,
   countFieldNotes,
   emptyFieldNote,
+  complaintRecordText,
+  complaintStatusOf,
+  complaintSummaryText,
+  FIELD_COMPLAINT_REG_NO_MAX,
   FIELD_NOTE_BACKUP_APP,
   FIELD_NOTE_BACKUP_KIND,
   FIELD_NOTE_MEMO_MAX,
@@ -12,16 +16,19 @@ import {
   fieldNoteSummary,
   FIELD_NOTE_VERSION,
   getFieldNote,
+  hasComplaintRecord,
   hasVisitRecord,
   isDateString,
   isFieldNoteEmpty,
   kstDateString,
   mergeFieldNotes,
+  normalizeComplaintStatus,
   normalizeFieldNote,
   parseFieldNotes,
   parseFieldNotesBackup,
   patchFieldNote,
   readFieldNotes,
+  sanitizeComplaintRegNo,
   serializeFieldNotes,
   setFieldNote,
   toggleFieldNoteCheck,
@@ -574,5 +581,150 @@ describe("현장 방문 기록 — 현장 사진 첨부", () => {
     expect(markdown).toContain("- 현장 사진:");
     expect(markdown).toContain("사진 1: 앞면.jpg");
     expect(markdown).not.toContain("base64");
+  });
+});
+
+describe("현장 방문 기록 — 민원 접수 추적", () => {
+  it("기본값은 미접수이고 접수번호·접수일은 비어 있다", () => {
+    const empty = emptyFieldNote();
+    expect(empty.complaintStatus).toBe("none");
+    expect(empty.complaintRegNo).toBeNull();
+    expect(empty.complaintDate).toBeNull();
+    expect(isFieldNoteEmpty(empty)).toBe(true);
+  });
+
+  it("접수번호는 공백·소문자·허용 외 문자를 정리하고 40자로 자른다", () => {
+    expect(sanitizeComplaintRegNo(" 1aa-2612-0278776 ")).toBe("1AA-2612-0278776");
+    expect(sanitizeComplaintRegNo("1AA 2612 0278776")).toBe("1AA26120278776");
+    expect(sanitizeComplaintRegNo("1AA--2612__0278776")).toBe("1AA-26120278776");
+    expect(sanitizeComplaintRegNo("---")).toBeNull();
+    expect(sanitizeComplaintRegNo("접수번호 없음")).toBeNull();
+    expect(sanitizeComplaintRegNo(null)).toBeNull();
+    expect(sanitizeComplaintRegNo(123)).toBeNull();
+    expect(sanitizeComplaintRegNo("A".repeat(80))?.length).toBe(FIELD_COMPLAINT_REG_NO_MAX);
+  });
+
+  it("민원 상태는 아는 값만 받고 나머지는 미접수로 되돌린다", () => {
+    expect(normalizeComplaintStatus("submitted")).toBe("submitted");
+    expect(normalizeComplaintStatus("completed")).toBe("completed");
+    expect(normalizeComplaintStatus("완료")).toBe("none");
+    expect(normalizeComplaintStatus(undefined)).toBe("none");
+  });
+
+  it("접수번호·접수일만 넣으면 상태가 접수완료가 되고 잘못된 날짜는 버린다", () => {
+    const byRegNo = normalizeFieldNote({ complaintRegNo: "1aa-2612-0278776" });
+    expect(byRegNo.complaintStatus).toBe("submitted");
+    expect(byRegNo.complaintRegNo).toBe("1AA-2612-0278776");
+    expect(byRegNo.complaintDate).toBeNull();
+
+    const byDate = normalizeFieldNote({ complaintDate: "2026-12-19" });
+    expect(byDate.complaintStatus).toBe("submitted");
+    expect(byDate.complaintDate).toBe("2026-12-19");
+
+    expect(normalizeFieldNote({ complaintStatus: "completed", complaintDate: "2026-02-30" }).complaintDate).toBeNull();
+    expect(normalizeFieldNote({ complaintStatus: "completed" }).complaintStatus).toBe("completed");
+    // 상태가 미접수여도 접수번호가 있으면 접수완료로 본다
+    expect(normalizeFieldNote({ complaintStatus: "none", complaintRegNo: "1AA-2612-0278776" }).complaintStatus).toBe(
+      "submitted",
+    );
+  });
+
+  it("민원 기록만 있어도 빈 기록이 아니고, 방문 기록으로는 세지 않는다", () => {
+    const complaintOnly = normalizeFieldNote({ complaintStatus: "submitted", complaintRegNo: "1AA-2612-0278776" });
+    expect(isFieldNoteEmpty(complaintOnly)).toBe(false);
+    expect(hasComplaintRecord(complaintOnly)).toBe(true);
+    expect(hasComplaintRecord(emptyFieldNote())).toBe(false);
+    expect(hasVisitRecord(complaintOnly)).toBe(false);
+    const notes = setFieldNote({}, "cand-a", complaintOnly);
+    expect(Object.keys(notes)).toEqual(["cand-a"]);
+  });
+
+  it("요약과 문서 문구에 민원 상태·접수일·접수번호가 들어간다", () => {
+    const note = normalizeFieldNote({
+      visitDate: "2026-12-19",
+      complaintStatus: "completed",
+      complaintRegNo: "1AA-2612-0278776",
+      complaintDate: "2026-12-09",
+    });
+    expect(complaintStatusOf(note)).toBe("completed");
+    expect(complaintSummaryText(note)).toBe("민원 처리완료 (2026-12-09 · 1AA-2612-0278776)");
+    expect(complaintRecordText(note)).toBe("처리완료 · 접수일 2026-12-09 · 접수번호 1AA-2612-0278776");
+    expect(fieldNoteSummary(note)).toBe(
+      "체크 0/17 · 방문 2026-12-19 · 민원 처리완료 (2026-12-09 · 1AA-2612-0278776)",
+    );
+    expect(complaintSummaryText(emptyFieldNote())).toBeNull();
+    expect(complaintRecordText(emptyFieldNote())).toBeNull();
+  });
+
+  it("민원 기록만 있는 경우에도 현장 방문 기록 블록에 민원 접수 줄이 들어간다", () => {
+    const note = normalizeFieldNote({
+      complaintStatus: "submitted",
+      complaintRegNo: "1AA-2612-0278776",
+      complaintDate: "2026-12-19",
+    });
+    const md = visitRecordMarkdown(note, FIELD_CHECK_ITEMS_COUNT);
+    expect(md).toContain("**현장 방문 기록**");
+    expect(md).toContain("- 민원 접수: 접수완료 · 접수일 2026-12-19 · 접수번호 1AA-2612-0278776");
+    expect(visitRecordMarkdown(emptyFieldNote(), FIELD_CHECK_ITEMS_COUNT)).toBe("");
+  });
+
+  it("직렬화·파싱·백업 왕복에서 민원 기록이 보존된다", () => {
+    const note = normalizeFieldNote({
+      complaintStatus: "completed",
+      complaintRegNo: "1AA-2612-0278776",
+      complaintDate: "2026-12-09",
+      updatedAt: "2026-12-19T02:00:00.000Z",
+    });
+    const notes = { "cand-a": note };
+    expect(parseFieldNotes(serializeFieldNotes(notes))).toEqual(notes);
+    const backup = buildFieldNotesBackup(notes, "2026-12-19T02:00:00.000Z");
+    expect(backup).toContain("1AA-2612-0278776");
+    const result = parseFieldNotesBackup(backup);
+    expect(result.error).toBeNull();
+    expect(result.notes).toEqual(notes);
+  });
+
+  it("시각이 같은 백업 병합은 기존 민원 기록을 유지하고 빈 칸만 채운다", () => {
+    const base = {
+      "cand-a": normalizeFieldNote({
+        complaintStatus: "submitted",
+        complaintRegNo: "1AA-2612-0278776",
+        updatedAt: "2026-12-19T02:00:00.000Z",
+      }),
+    };
+    const incoming = {
+      "cand-a": normalizeFieldNote({
+        complaintStatus: "completed",
+        complaintDate: "2026-12-19",
+        updatedAt: "2026-12-19T02:00:00.000Z",
+      }),
+    };
+    const { notes } = mergeFieldNotes(base, incoming, "2026-12-19T03:00:00.000Z");
+    expect(notes["cand-a"].complaintStatus).toBe("submitted");
+    expect(notes["cand-a"].complaintRegNo).toBe("1AA-2612-0278776");
+    expect(notes["cand-a"].complaintDate).toBe("2026-12-19");
+
+    const newer = mergeFieldNotes(base, {
+      "cand-a": normalizeFieldNote({
+        complaintStatus: "completed",
+        complaintDate: "2026-12-19",
+        updatedAt: "2026-12-19T05:00:00.000Z",
+      }),
+    });
+    expect(newer.notes["cand-a"].complaintStatus).toBe("completed");
+    expect(newer.stats.updated).toBe(1);
+  });
+
+  it("patchFieldNote로 민원 상태·접수번호·접수일을 갱신한다", () => {
+    const once = patchFieldNote(emptyFieldNote(), { complaintRegNo: "1AA-2612-0278776" }, "2026-12-19T02:00:00.000Z");
+    expect(once.complaintStatus).toBe("submitted");
+    expect(once.complaintRegNo).toBe("1AA-2612-0278776");
+    const done = patchFieldNote(once, { complaintStatus: "completed", complaintDate: "2026-12-19" });
+    expect(done.complaintStatus).toBe("completed");
+    expect(done.complaintDate).toBe("2026-12-19");
+    expect(done.complaintRegNo).toBe("1AA-2612-0278776");
+    const reset = patchFieldNote(done, { complaintStatus: "none", complaintRegNo: null, complaintDate: null });
+    expect(reset.complaintStatus).toBe("none");
+    expect(isFieldNoteEmpty(reset)).toBe(true);
   });
 });

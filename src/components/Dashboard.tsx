@@ -1298,7 +1298,9 @@ export function Dashboard() {
                                     className={`inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
                                       badge.tone === "visited"
                                         ? "border-sky-500/40 bg-sky-500/10 text-sky-300"
-                                        : "border-line bg-white/5 text-ink-faint"
+                                        : badge.tone === "complaint"
+                                          ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                                          : "border-line bg-white/5 text-ink-faint"
                                     }`}
                                     title={badge.title}
                                   >

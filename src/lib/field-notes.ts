@@ -28,6 +28,22 @@ const CANDIDATE_ID_MAX = 120;
 /** 한 후보에 저장하는 체크 키 최대 개수 */
 const CHECKED_KEYS_MAX = 200;
 
+/** 민원(국민신문고) 접수 상태 — 미접수 / 접수완료 / 처리완료 */
+export type FieldComplaintStatus = "none" | "submitted" | "completed";
+
+/** 화면 선택 순서 (미접수 → 접수완료 → 처리완료) */
+export const FIELD_COMPLAINT_STATUSES: readonly FieldComplaintStatus[] = ["none", "submitted", "completed"];
+
+/** 화면·문서 표기 */
+export const FIELD_COMPLAINT_STATUS_LABEL: Record<FieldComplaintStatus, string> = {
+  none: "미접수",
+  submitted: "접수완료",
+  completed: "처리완료",
+};
+
+/** 민원 접수번호 최대 길이 (예: `1AA-2612-0278776`) */
+export const FIELD_COMPLAINT_REG_NO_MAX = 40;
+
 export interface FieldNote {
   /** 체크한 체크리스트 항목 key */
   checkedKeys: string[];
@@ -39,6 +55,12 @@ export interface FieldNote {
   memo: string | null;
   /** 현장 사진 (최대 `FIELD_PHOTO_MAX`장, `data:image/...` 압축본) — 없으면 빈 배열 */
   photos?: FieldPhoto[];
+  /** 민원(국민신문고) 접수 상태 — 없거나 잘못된 값이면 "none"(미접수) */
+  complaintStatus?: FieldComplaintStatus;
+  /** 민원 접수번호 (예: `1AA-2612-0278776`, 없으면 null) */
+  complaintRegNo?: string | null;
+  /** 민원 접수일 `YYYY-MM-DD` (없으면 null) */
+  complaintDate?: string | null;
   /** 마지막 저장 시각 ISO (없으면 null) */
   updatedAt: string | null;
 }
@@ -54,7 +76,17 @@ export interface FieldNoteStorage {
 }
 
 export function emptyFieldNote(): FieldNote {
-  return { checkedKeys: [], visitDate: null, parkingCount: null, memo: null, photos: [], updatedAt: null };
+  return {
+    checkedKeys: [],
+    visitDate: null,
+    parkingCount: null,
+    memo: null,
+    photos: [],
+    complaintStatus: "none",
+    complaintRegNo: null,
+    complaintDate: null,
+    updatedAt: null,
+  };
 }
 
 /** 기록의 사진 목록 (없으면 빈 배열) */
@@ -83,6 +115,78 @@ export function isDateString(value: unknown): value is string {
   );
 }
 
+/** 민원 접수 상태 값 정리 — 아는 값이 아니면 "none" */
+export function normalizeComplaintStatus(value: unknown): FieldComplaintStatus {
+  return value === "submitted" || value === "completed" ? value : "none";
+}
+
+/**
+ * 민원 접수번호 정리 — 앞뒤 공백 제거, 영문 대문자, 공백·허용 외 문자 제거, 40자 제한.
+ * 허용 문자: 영문·숫자·하이픈. 남는 글자가 없으면 null.
+ */
+export function sanitizeComplaintRegNo(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const cleaned = value
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "")
+    .replace(/[^0-9A-Z-]/g, "")
+    .replace(/-{2,}/g, "-")
+    .replace(/^-+/, "");
+  if (!cleaned) return null;
+  const cut = cleaned.slice(0, FIELD_COMPLAINT_REG_NO_MAX).replace(/-+$/, "");
+  return cut || null;
+}
+
+/**
+ * 민원 접수 상태(저장값 기준). 상태가 "none"이어도 접수번호·접수일이 있으면 접수완료로 본다.
+ * 정규화를 거친 기록은 이미 접수완료로 저장되지만, 손으로 만든 객체도 안전하게 다룬다.
+ */
+export function complaintStatusOf(
+  note: Pick<FieldNote, "complaintStatus" | "complaintRegNo" | "complaintDate"> | null | undefined,
+): FieldComplaintStatus {
+  if (!note) return "none";
+  const status = normalizeComplaintStatus(note.complaintStatus);
+  if (status !== "none") return status;
+  const hasRegNo = typeof note.complaintRegNo === "string" && sanitizeComplaintRegNo(note.complaintRegNo) !== null;
+  const hasDate = isDateString(note.complaintDate);
+  return hasRegNo || hasDate ? "submitted" : "none";
+}
+
+/** 민원 기록(접수·처리)이 하나라도 있는가 */
+export function hasComplaintRecord(
+  note: Pick<FieldNote, "complaintStatus" | "complaintRegNo" | "complaintDate"> | null | undefined,
+): boolean {
+  return complaintStatusOf(note) !== "none";
+}
+
+/** 민원 기록 한 줄 요약 — `민원 접수완료 (2026-12-09 · 1AA-2612-0278776)` (없으면 null) */
+export function complaintSummaryText(
+  note: Pick<FieldNote, "complaintStatus" | "complaintRegNo" | "complaintDate"> | null | undefined,
+): string | null {
+  const status = complaintStatusOf(note);
+  if (status === "none" || !note) return null;
+  const details: string[] = [];
+  if (isDateString(note.complaintDate)) details.push(note.complaintDate.trim());
+  const regNo = sanitizeComplaintRegNo(note.complaintRegNo);
+  if (regNo) details.push(regNo);
+  const label = `민원 ${FIELD_COMPLAINT_STATUS_LABEL[status]}`;
+  return details.length > 0 ? `${label} (${details.join(" · ")})` : label;
+}
+
+/** 문서·인쇄용 민원 기록 문구 — `접수완료 · 접수일 2026-12-09 · 접수번호 1AA-2612-0278776` (없으면 null) */
+export function complaintRecordText(
+  note: Pick<FieldNote, "complaintStatus" | "complaintRegNo" | "complaintDate"> | null | undefined,
+): string | null {
+  const status = complaintStatusOf(note);
+  if (status === "none" || !note) return null;
+  const parts = [FIELD_COMPLAINT_STATUS_LABEL[status]];
+  if (isDateString(note.complaintDate)) parts.push(`접수일 ${note.complaintDate.trim()}`);
+  const regNo = sanitizeComplaintRegNo(note.complaintRegNo);
+  if (regNo) parts.push(`접수번호 ${regNo}`);
+  return parts.join(" · ");
+}
+
 /** 저장된(또는 화면에서 들어온) 값을 안전한 기록으로 정규화한다. 잘못된 값은 비운다. */
 export function normalizeFieldNote(input: unknown): FieldNote {
   if (!input || typeof input !== "object") return emptyFieldNote();
@@ -99,26 +203,37 @@ export function normalizeFieldNote(input: unknown): FieldNote {
     }
   }
 
+  const complaintRegNo = sanitizeComplaintRegNo(raw.complaintRegNo);
+  const complaintDate = isDateString(raw.complaintDate) ? raw.complaintDate.trim() : null;
+  let complaintStatus = normalizeComplaintStatus(raw.complaintStatus);
+  // 접수번호·접수일만 들어오고 상태가 비어 있으면 접수완료로 본다(미접수+접수번호 모순 방지).
+  if (complaintStatus === "none" && (complaintRegNo || complaintDate)) complaintStatus = "submitted";
+
   return {
     checkedKeys,
     visitDate: isDateString(raw.visitDate) ? raw.visitDate.trim() : null,
     parkingCount: textOrNull(raw.parkingCount, 20, true),
     memo: textOrNull(raw.memo, FIELD_NOTE_MEMO_MAX),
     photos: normalizeFieldPhotos(raw.photos),
+    complaintStatus,
+    complaintRegNo,
+    complaintDate,
     updatedAt: typeof raw.updatedAt === "string" && raw.updatedAt.trim() ? raw.updatedAt.trim() : null,
   };
 }
 
-/** 체크·방문일·주차·메모·사진이 모두 비었는지 (빈 기록은 저장하지 않는다) */
+/** 체크·방문일·주차·메모·사진·민원 기록이 모두 비었는지 (빈 기록은 저장하지 않는다) */
 export function isFieldNoteEmpty(
-  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "photos">,
+  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "photos"> &
+    Partial<Pick<FieldNote, "complaintStatus" | "complaintRegNo" | "complaintDate">>,
 ): boolean {
   return (
     note.checkedKeys.length === 0 &&
     !note.visitDate &&
     !note.parkingCount &&
     !note.memo &&
-    fieldPhotosOf(note).length === 0
+    fieldPhotosOf(note).length === 0 &&
+    !hasComplaintRecord(note)
   );
 }
 
@@ -227,7 +342,12 @@ export function toggleFieldNoteCheck(note: FieldNote, key: string, now?: string)
 /** 방문일·주차 대수·메모 부분 갱신 (넘긴 항목만 바꾼다) */
 export function patchFieldNote(
   note: FieldNote,
-  patch: Partial<Pick<FieldNote, "visitDate" | "parkingCount" | "memo" | "photos">>,
+  patch: Partial<
+    Pick<
+      FieldNote,
+      "visitDate" | "parkingCount" | "memo" | "photos" | "complaintStatus" | "complaintRegNo" | "complaintDate"
+    >
+  >,
   now?: string,
 ): FieldNote {
   return normalizeFieldNote({
@@ -250,7 +370,8 @@ export function kstDateString(date: Date = new Date()): string {
 
 /** 화면·리포트에 쓰는 한 줄 요약 (`체크 7/17 · 방문 2026-12-04 · 동시 주차 5대`) */
 export function fieldNoteSummary(
-  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "photos">,
+  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "photos"> &
+    Partial<Pick<FieldNote, "complaintStatus" | "complaintRegNo" | "complaintDate">>,
   totalItems: number = FIELD_CHECK_ITEMS_COUNT,
 ): string {
   const total = Number.isFinite(totalItems) && totalItems > 0 ? totalItems : FIELD_CHECK_ITEMS_COUNT;
@@ -262,6 +383,8 @@ export function fieldNoteSummary(
   if (note.memo) parts.push("메모 있음");
   const photos = fieldPhotosOf(note);
   if (photos.length > 0) parts.push(`사진 ${photos.length}장`);
+  const complaint = complaintSummaryText(note);
+  if (complaint) parts.push(complaint);
   return parts.join(" · ");
 }
 
@@ -292,11 +415,13 @@ export function browserFieldNoteStorage(): FieldNoteStorage | null {
  * 체크 상태만 바뀐 경우(`- [x]`)는 체크박스가 보여 주므로, 방문일·주차·메모가 있을 때만 블록을 넣는다.
  */
 export function visitRecordMarkdown(
-  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "photos" | "updatedAt">,
+  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "photos" | "updatedAt"> &
+    Partial<Pick<FieldNote, "complaintStatus" | "complaintRegNo" | "complaintDate">>,
   totalItems: number = FIELD_CHECK_ITEMS_COUNT,
 ): string {
   const photos = fieldPhotosOf(note);
-  if (!note.visitDate && !note.parkingCount && !note.memo && photos.length === 0) return "";
+  const complaint = complaintRecordText(note);
+  if (!note.visitDate && !note.parkingCount && !note.memo && photos.length === 0 && !complaint) return "";
   const lines: string[] = [];
   lines.push("**현장 방문 기록**");
   lines.push("");
@@ -320,6 +445,7 @@ export function visitRecordMarkdown(
     });
     lines.push("  - 사진 원본은 농지워치 화면의 현장 방문 기록과 인쇄/PDF에 첨부됩니다.");
   }
+  if (complaint) lines.push(`- 민원 접수: ${complaint}`);
   if (note.updatedAt) lines.push(`- 기록 저장: ${formatDateTime(note.updatedAt)} (KST)`);
   return lines.join("\n");
 }
@@ -334,7 +460,8 @@ const CHECKLIST_ANCHOR = "## 2. 현장 확인 체크리스트";
 export function applyFieldNoteToMarkdown(
   markdown: string,
   items: FieldCheckItem[],
-  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "photos" | "updatedAt">,
+  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "photos" | "updatedAt"> &
+    Partial<Pick<FieldNote, "complaintStatus" | "complaintRegNo" | "complaintDate">>,
 ): string {
   let output = markChecklistInMarkdown(markdown, items, note.checkedKeys);
   const block = visitRecordMarkdown(note, items.length);
@@ -476,6 +603,10 @@ function mergeNoteFields(base: FieldNote, incoming: FieldNote, now?: string): Fi
   for (const key of incoming.checkedKeys) {
     if (!checkedKeys.includes(key)) checkedKeys.push(key);
   }
+  // 민원 기록은 기존 값이 있으면 유지하고, 빈 칸만 들어온 값으로 채운다.
+  const baseComplaint = complaintStatusOf(base);
+  const incomingComplaint = complaintStatusOf(incoming);
+  const complaintStatus = baseComplaint !== "none" ? baseComplaint : incomingComplaint;
   return normalizeFieldNote({
     checkedKeys,
     visitDate: base.visitDate ?? incoming.visitDate,
@@ -483,6 +614,9 @@ function mergeNoteFields(base: FieldNote, incoming: FieldNote, now?: string): Fi
     memo: base.memo ?? incoming.memo,
     // 사진은 id 기준으로 합친다(같은 사진 중복 제거, 최대 장수 제한은 normalize 가 한다).
     photos: [...fieldPhotosOf(base), ...fieldPhotosOf(incoming)],
+    complaintStatus,
+    complaintRegNo: base.complaintRegNo ?? incoming.complaintRegNo ?? null,
+    complaintDate: base.complaintDate ?? incoming.complaintDate ?? null,
     updatedAt: now ?? base.updatedAt ?? incoming.updatedAt ?? null,
   });
 }

@@ -1,13 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  FIELD_COMPLAINT_COLUMNS,
   FIELD_RECORD_COLUMNS,
   FIELD_RECORD_EXPORT_MAX,
   fieldRecordCells,
+  fieldRecordComplaintCells,
+  fieldRecordComplaintText,
   fieldRecordLine,
   fieldRecordOf,
   fieldRecordShortText,
   fieldRecordSummaryText,
   fieldRecordsFor,
+  hasFieldComplaint,
   hasFieldVisit,
   parseFieldRecords,
   type FieldRecordExport,
@@ -289,5 +293,117 @@ describe("내보내기 요청", () => {
     expect(exportFileNameOf(new Response(""), "md")).toBe("농지법_위반_후보.md");
     const broken = new Response("", { headers: { "Content-Disposition": "attachment; filename*=UTF-8''%E0%A4%A;" } });
     expect(exportFileNameOf(broken, "csv")).toBe("농지법_위반_후보.csv");
+  });
+});
+
+describe("현장 기록 내보내기 — 민원 접수 추적", () => {
+  it("민원 기록이 있으면 접수 상태·번호·접수일을 요약에 담고 없으면 키를 넣지 않는다", () => {
+    const record = fieldRecordOf(
+      note({
+        complaintStatus: "submitted",
+        complaintRegNo: "1aa-2612-0278776",
+        complaintDate: "2026-12-19",
+        updatedAt: "2026-12-19T02:00:00.000Z",
+      }),
+    );
+    expect(record).toEqual({
+      visitDate: null,
+      parkingCount: null,
+      checkedCount: 0,
+      photoCount: 0,
+      memo: null,
+      updatedAt: "2026-12-19T02:00:00.000Z",
+      complaintStatus: "submitted",
+      complaintRegNo: "1AA-2612-0278776",
+      complaintDate: "2026-12-19",
+    });
+    expect(hasFieldVisit(record)).toBe(false);
+    expect(hasFieldComplaint(record)).toBe(true);
+    const withoutComplaint = fieldRecordOf(note({ memo: "메모" }));
+    expect(withoutComplaint && "complaintStatus" in withoutComplaint).toBe(false);
+  });
+
+  it("민원 기록만 있는 후보도 빈 기록이 아니다", () => {
+    const record = fieldRecordOf(note({ complaintStatus: "completed" }));
+    expect(record).not.toBeNull();
+    expect(record?.complaintStatus).toBe("completed");
+    expect(record?.complaintRegNo).toBeNull();
+    expect(record?.complaintDate).toBeNull();
+  });
+
+  it("서버가 받은 민원 기록을 검증한다 — 잘못된 값은 버리고 번호만 있으면 접수완료", () => {
+    const parsed = parseFieldRecords({
+      "id-1": {
+        complaintRegNo: " 1aa-2612-0278776 ",
+        complaintDate: "2026-12-19",
+        memo: "메모",
+      },
+      "id-2": {
+        complaintStatus: "completed",
+        complaintDate: "2026-02-30",
+        complaintRegNo: "접수번호 없음",
+      },
+      "id-3": { complaintStatus: "아무거나", complaintRegNo: "---" },
+    });
+    expect(parsed["id-1"].complaintStatus).toBe("submitted");
+    expect(parsed["id-1"].complaintRegNo).toBe("1AA-2612-0278776");
+    expect(parsed["id-1"].complaintDate).toBe("2026-12-19");
+    expect(parsed["id-2"].complaintStatus).toBe("completed");
+    expect(parsed["id-2"].complaintDate).toBeNull();
+    expect(parsed["id-2"].complaintRegNo).toBeNull();
+    expect(parsed["id-3"]).toBeUndefined();
+  });
+
+  it("민원 기록이 없으면 예전 요약 모양 그대로다", () => {
+    const record = parseFieldRecords({ "id-1": { memo: "메모" } })["id-1"];
+    expect(record).toEqual({
+      visitDate: null,
+      parkingCount: null,
+      checkedCount: 0,
+      photoCount: 0,
+      memo: "메모",
+      updatedAt: null,
+    });
+  });
+
+  it("한 줄·짧은 표기·요약 문구·CSV 칸에 민원 기록을 반영한다", () => {
+    const record: FieldRecordExport = {
+      visitDate: "2026-12-19",
+      parkingCount: null,
+      checkedCount: 0,
+      photoCount: 0,
+      memo: null,
+      updatedAt: null,
+      complaintStatus: "completed",
+      complaintRegNo: "1AA-2612-0278776",
+      complaintDate: "2026-12-09",
+    };
+    expect(fieldRecordComplaintText(record)).toBe("처리완료 · 접수일 2026-12-09 · 접수번호 1AA-2612-0278776");
+    expect(fieldRecordComplaintText({ ...record, complaintStatus: undefined })).toBeNull();
+    expect(fieldRecordLine(record)).toContain("민원 처리완료 · 접수일 2026-12-09 · 접수번호 1AA-2612-0278776");
+    expect(fieldRecordShortText(record)).toContain("민원 완료 12-09");
+    expect(fieldRecordShortText({ ...record, complaintStatus: "submitted" })).toContain("민원 접수 12-09");
+    expect(fieldRecordSummaryText([record])).toBe("현장 기록 1건 · 방문 1건 · 민원 접수 1건 · 처리완료 1건");
+    expect(fieldRecordComplaintCells(record)).toEqual(["처리완료", "1AA-2612-0278776", "2026-12-09"]);
+    expect(fieldRecordComplaintCells(null)).toEqual(FIELD_COMPLAINT_COLUMNS.map(() => ""));
+    expect(fieldRecordCells(record)).toHaveLength(FIELD_RECORD_COLUMNS.length);
+  });
+
+  it("내보내기 요청 본문에 민원 기록이 사진 본문 없이 담긴다", () => {
+    const notes: FieldNotes = {
+      "id-1": note({
+        complaintStatus: "submitted",
+        complaintRegNo: "1AA-2612-0278776",
+        complaintDate: "2026-12-19",
+        photos: [photo("a.jpg")],
+      }),
+    };
+    const body = exportRequestBody(notes, ["id-1"]);
+    expect(body).not.toBeNull();
+    const parsed = JSON.parse(body!) as { notes: Record<string, FieldRecordExport> };
+    expect(parsed.notes["id-1"].complaintStatus).toBe("submitted");
+    expect(parsed.notes["id-1"].complaintRegNo).toBe("1AA-2612-0278776");
+    expect(parsed.notes["id-1"].complaintDate).toBe("2026-12-19");
+    expect(body).not.toContain("data:image");
   });
 });

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Candidate } from "@/lib/types";
 import type { FieldNote } from "@/lib/field-notes";
-import { fieldPhotosOf } from "@/lib/field-notes";
+import { complaintRecordText, fieldPhotosOf } from "@/lib/field-notes";
 import type { FieldReport } from "@/lib/field-report";
 import { EPEOPLE_URL } from "@/lib/field-report";
 import { GRADE_LABEL } from "@/lib/constants";
@@ -39,6 +39,7 @@ export function FieldPrintSheet({
     [candidate.sigunguName, candidate.legalDongName, candidate.jibun].filter(Boolean).join(" ");
   const checked = new Set(note.checkedKeys);
   const photos = fieldPhotosOf(note);
+  const complaintText = complaintRecordText(note);
 
   return createPortal(
     <div className="field-print-root">
@@ -155,6 +156,10 @@ export function FieldPrintSheet({
             <tr>
               <th>첨부 사진</th>
               <td>{photos.length > 0 ? `${photos.length}장` : "없음"}</td>
+            </tr>
+            <tr>
+              <th>민원 접수</th>
+              <td>{complaintText ?? "미접수"}</td>
             </tr>
             <tr>
               <th>현장 메모</th>

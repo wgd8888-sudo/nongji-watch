@@ -157,3 +157,73 @@ describe("현장 확인 진행률", () => {
     expect(progress.checkedSlots).toBe(40);
   });
 });
+
+describe("현장 확인 진행률 — 민원 접수 추적", () => {
+  const list = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+
+  it("민원 기록만 있는 후보는 배지에 민원 상태를 보여 주고 tone은 complaint다", () => {
+    const badge = visitBadgeOf(
+      note({ complaintStatus: "submitted", complaintDate: "2026-12-19", complaintRegNo: "1AA-2612-0278776" }),
+    );
+    expect(badge).not.toBeNull();
+    expect(badge?.text).toBe("민원 접수완료 2026-12-19");
+    expect(badge?.short).toBe("민원 접수 12-19");
+    expect(badge?.tone).toBe("complaint");
+    expect(badge?.title).toContain("1AA-2612-0278776");
+  });
+
+  it("방문 기록과 민원 기록이 함께 있으면 둘 다 배지에 적는다", () => {
+    const badge = visitBadgeOf(
+      note({
+        visitDate: "2026-12-19",
+        checkedKeys: ["a"],
+        complaintStatus: "completed",
+        complaintDate: "2026-12-09",
+      }),
+    );
+    expect(badge?.text).toBe("방문완료 2026-12-19 · 체크 1/17 · 민원 처리완료 2026-12-09");
+    expect(badge?.short).toBe("방문 12-19 · 1/17 · 민원 완료 12-09");
+    expect(badge?.tone).toBe("visited");
+  });
+
+  it("진행률은 민원 접수·처리완료를 따로 세고 기록 건수에 포함한다", () => {
+    const progress = fieldProgressOf(list, {
+      a: note({ complaintStatus: "submitted", complaintDate: "2026-12-19" }),
+      b: note({ complaintStatus: "completed", complaintDate: "2026-12-09" }),
+      c: note({ visitDate: "2026-12-04" }),
+    });
+    expect(progress.recorded).toBe(3);
+    expect(progress.visited).toBe(1);
+    expect(progress.complaints).toBe(2);
+    expect(progress.complaintCompleted).toBe(1);
+    expect(fieldProgressText(progress)).toBe("현장 확인 1/4건 (25%) · 민원 접수 2건 · 처리완료 1건");
+  });
+
+  it("체크만 있는 기록과 민원 기록은 체크만 건수에서 따로 센다", () => {
+    const progress = fieldProgressOf(list, {
+      a: note({ complaintStatus: "submitted", complaintDate: "2026-12-19" }),
+      b: note({ visitDate: "2026-12-04" }),
+      c: note({ checkedKeys: ["a"] }),
+    });
+    expect(progress.recorded).toBe(3);
+    expect(progress.visited).toBe(1);
+    expect(progress.complaints).toBe(1);
+    expect(fieldProgressText(progress)).toBe("현장 확인 1/4건 (25%) · 체크만 1건 · 민원 접수 1건");
+  });
+
+  it("민원 기록만 있고 방문·체크가 없으면 기록 없음 대신 민원 접수만 적는다", () => {
+    const progress = fieldProgressOf(list, {
+      a: note({ complaintStatus: "submitted", complaintDate: "2026-12-19" }),
+    });
+    expect(progress.recorded).toBe(1);
+    expect(progress.visited).toBe(0);
+    expect(fieldProgressText(progress)).toBe("현장 확인 0/4건 (0%) · 민원 접수 1건");
+  });
+
+  it("민원 기록이 없으면 진행 요약 문구가 예전과 같다", () => {
+    const progress = fieldProgressOf(list, { a: note({ visitDate: "2026-12-04" }) });
+    expect(fieldProgressText(progress)).toBe("현장 확인 1/4건 (25%)");
+    expect(progress.complaints).toBe(0);
+    expect(progress.complaintCompleted).toBe(0);
+  });
+});

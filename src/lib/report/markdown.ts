@@ -6,9 +6,11 @@ import { candidateMapLinks, parcelMapLinks, type MapLinks } from "../map-links";
 import { candidateCoordinate, coordPointText, coordSourceText } from "../coords";
 import { siteAnalysisOf } from "../site-analysis";
 import {
+  fieldRecordComplaintText,
   fieldRecordLine,
   fieldRecordShortText,
   fieldRecordSummaryText,
+  hasFieldComplaint,
   type FieldRecordExport,
   type FieldRecordMap,
 } from "../field-export";
@@ -77,8 +79,9 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
   const recordOf = (candidate: Candidate): FieldRecordExport | null => fieldRecords[candidate.id] ?? null;
   const shownRecords = candidates.map(recordOf).filter((record): record is FieldRecordExport => Boolean(record));
   if (shownRecords.length > 0) {
+    const complaintNote = shownRecords.some((record) => hasFieldComplaint(record)) ? "·민원 접수" : "";
     lines.push(
-      `- ${fieldRecordSummaryText(shownRecords)} 포함 — 방문일·동시 주차·체크·사진 장수·메모는 이 브라우저에 저장된 현장 기록입니다(사진 원본은 화면·인쇄/PDF에만 첨부).`,
+      `- ${fieldRecordSummaryText(shownRecords)} 포함 — 방문일·동시 주차·체크·사진 장수·메모${complaintNote}는 이 브라우저에 저장된 현장 기록입니다(사진 원본은 화면·인쇄/PDF에만 첨부).`,
     );
   }
   if (meta.filters && meta.filters.length > 0) {
@@ -187,6 +190,8 @@ export function buildMarkdownReport(candidates: Candidate[], meta: MarkdownMeta 
     const record = recordOf(candidate);
     if (record) {
       lines.push(`- 현장 기록: ${cell(fieldRecordLine(record))}`);
+      const complaintText = fieldRecordComplaintText(record);
+      if (complaintText) lines.push(`- 민원 접수: ${cell(complaintText)}`);
       if (record.memo) {
         lines.push("- 현장 메모:");
         for (const memoLine of record.memo.split("\n")) {

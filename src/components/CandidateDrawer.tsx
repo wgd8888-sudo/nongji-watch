@@ -32,8 +32,12 @@ import {
   type PhotoBatchNotice,
 } from "@/lib/photo-batch";
 import {
+  FIELD_COMPLAINT_REG_NO_MAX,
+  FIELD_COMPLAINT_STATUSES,
+  FIELD_COMPLAINT_STATUS_LABEL,
   FIELD_NOTES_EVENT,
   applyFieldNoteToMarkdown,
+  complaintStatusOf,
   emptyFieldNote,
   fieldNoteSummary,
   fieldNoteUpdatedText,
@@ -193,7 +197,8 @@ export function CandidateDrawer({
 
   const resetNote = () => {
     const confirmed =
-      typeof window === "undefined" || window.confirm("이 후보의 체크·방문 기록과 사진을 지울까요? (다른 후보 기록은 그대로)");
+      typeof window === "undefined" ||
+      window.confirm("이 후보의 체크·방문·민원 기록과 사진을 지울까요? (다른 후보 기록은 그대로)");
     if (!confirmed) return;
     setPreviewPhoto(null);
     setPhotoNotice(null);
@@ -815,6 +820,119 @@ export function CandidateDrawer({
                   }
                   className="min-h-[64px] flex-1 rounded-md border border-line bg-canvas px-2 py-1.5 text-[12px] leading-relaxed text-ink"
                 />
+              </div>
+
+              <div className="border-t border-line-soft pt-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-ink-dim">민원 접수 기록</span>
+                  <span className="text-[10.5px] text-ink-faint">
+                    국민신문고 접수 현황 · {FIELD_COMPLAINT_STATUS_LABEL[complaintStatusOf(note)]}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <span className="w-24 shrink-0 text-[12px] text-ink-dim">민원 상태</span>
+                  <div role="group" aria-label="민원 접수 상태" className="flex flex-wrap gap-1">
+                    {FIELD_COMPLAINT_STATUSES.map((status) => {
+                      const active = complaintStatusOf(note) === status;
+                      return (
+                        <button
+                          key={status}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            updateNote((current) =>
+                              patchFieldNote(
+                                current,
+                                status === "none"
+                                  ? { complaintStatus: "none", complaintRegNo: null, complaintDate: null }
+                                  : { complaintStatus: status },
+                              ),
+                            )
+                          }
+                          title={
+                            status === "none"
+                              ? "민원 미접수로 되돌립니다(접수번호·접수일 비움)"
+                              : status === "submitted"
+                                ? "국민신문고 등에 민원을 접수했습니다"
+                                : "담당 부서의 처리가 완료되었습니다"
+                          }
+                          className={`rounded-md border px-2 py-1 text-[11px] font-medium ${
+                            active
+                              ? status === "completed"
+                                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                : status === "submitted"
+                                  ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                                  : "border-line bg-white/10 text-ink"
+                              : "border-line text-ink-faint hover:bg-white/5 hover:text-ink"
+                          }`}
+                        >
+                          {FIELD_COMPLAINT_STATUS_LABEL[status]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <label htmlFor={`complaint-regno-${candidate.id}`} className="w-24 shrink-0 text-[12px] text-ink-dim">
+                    접수번호
+                  </label>
+                  <input
+                    id={`complaint-regno-${candidate.id}`}
+                    type="text"
+                    value={note.complaintRegNo ?? ""}
+                    placeholder="예: 1AA-2612-0278776"
+                    maxLength={FIELD_COMPLAINT_REG_NO_MAX}
+                    onChange={(event) => {
+                      const value = event.target.value || null;
+                      updateNote((current) =>
+                        patchFieldNote(current, {
+                          complaintRegNo: value,
+                          complaintStatus:
+                            complaintStatusOf(current) === "none" && value ? "submitted" : complaintStatusOf(current),
+                        }),
+                      );
+                    }}
+                    className="mono min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 py-1 text-[12px] text-ink"
+                  />
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <label htmlFor={`complaint-date-${candidate.id}`} className="w-24 shrink-0 text-[12px] text-ink-dim">
+                    접수일
+                  </label>
+                  <input
+                    id={`complaint-date-${candidate.id}`}
+                    type="date"
+                    value={note.complaintDate ?? ""}
+                    onChange={(event) => {
+                      const value = event.target.value || null;
+                      updateNote((current) =>
+                        patchFieldNote(current, {
+                          complaintDate: value,
+                          complaintStatus:
+                            complaintStatusOf(current) === "none" && value ? "submitted" : complaintStatusOf(current),
+                        }),
+                      );
+                    }}
+                    className="rounded-md border border-line bg-canvas px-2 py-1 text-[12px] text-ink"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateNote((current) =>
+                        patchFieldNote(current, {
+                          complaintDate: kstDateString(),
+                          complaintStatus: complaintStatusOf(current) === "none" ? "submitted" : complaintStatusOf(current),
+                        }),
+                      )
+                    }
+                    className="rounded-md border border-line px-2 py-1 text-[11px] text-ink-dim hover:bg-white/5 hover:text-ink"
+                  >
+                    오늘
+                  </button>
+                </div>
+                <p className="mt-1 text-[10.5px] leading-relaxed text-ink-faint">
+                  접수번호·접수일을 넣으면 민원 상태가 접수완료로 바뀝니다. ‘미접수’를 누르면 접수번호·접수일도 비웁니다.
+                </p>
               </div>
 
               <div className="border-t border-line-soft pt-2.5">

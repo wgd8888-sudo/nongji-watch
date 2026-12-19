@@ -408,3 +408,73 @@ describe("인접 지역(세종·대전·충남) 연락처", () => {
     expect(sejong.agency).toBe("세종특별자치시청 농업정책과 (044-120)");
   });
 });
+
+describe("인접 지역(경기 남부·동부 추가) 연락처", () => {
+  it("시흥시는 농업기술센터 농업정책과 농지관리팀으로 연결한다", () => {
+    const siheung = regionContactOf("시흥시");
+    expect(siheung.matched).toBe(true);
+    expect(siheung.agency).toBe("시흥시청");
+    expect(siheung.department).toBe("농업기술센터 농업정책과 농지관리팀");
+    expect(siheung.departmentPhone).toBe("031-310-2312");
+    expect(siheung.phone).toBe("031-310-2114");
+    expect(regionContactLine(siheung)).toBe("시흥시청 농업기술센터 농업정책과 농지관리팀 (031-310-2312)");
+    expect(regionContactNote(siheung)).toContain("031-310-2310");
+    expect(regionContactNote(siheung)).toContain("031-310-6199");
+    expect(regionContactOf("시흥").departmentPhone).toBe("031-310-2312");
+  });
+
+  it("하남시는 식품위생농업과 도시농업팀으로 연결한다", () => {
+    const hanam = regionContactOf("하남시");
+    expect(hanam.matched).toBe(true);
+    expect(hanam.agency).toBe("하남시청");
+    expect(hanam.department).toBe("식품위생농업과 도시농업팀");
+    expect(hanam.departmentPhone).toBe("031-790-5292");
+    expect(hanam.phone).toBe("031-790-6114");
+    expect(regionContactLine(hanam)).toBe("하남시청 식품위생농업과 도시농업팀 (031-790-5292)");
+    expect(regionContactNote(hanam)).toContain("031-790-5311");
+    expect(regionContactNote(hanam)).toContain("031-790-5769");
+    expect(regionContactNote(hanam)).toContain("031-790-5189");
+    expect(regionContactOf("하남").departmentPhone).toBe("031-790-5292");
+  });
+
+  it("의왕시는 도시농업과 농업지원팀으로 연결한다", () => {
+    const uiwang = regionContactOf("의왕시");
+    expect(uiwang.matched).toBe(true);
+    expect(uiwang.agency).toBe("의왕시청");
+    expect(uiwang.department).toBe("도시농업과 농업지원팀");
+    expect(uiwang.departmentPhone).toBe("031-345-2391");
+    expect(uiwang.phone).toBe("031-345-2114");
+    expect(regionContactLine(uiwang)).toBe("의왕시청 도시농업과 농업지원팀 (031-345-2391)");
+    expect(regionContactNote(uiwang)).toContain("031-345-2392");
+    expect(regionContactOf("의왕").departmentPhone).toBe("031-345-2391");
+  });
+
+  it("군포시는 민생경제과 도시농업팀으로 연결한다", () => {
+    const gunpo = regionContactOf("군포시");
+    expect(gunpo.matched).toBe(true);
+    expect(gunpo.agency).toBe("군포시청");
+    expect(gunpo.department).toBe("민생경제과 도시농업팀");
+    expect(gunpo.departmentPhone).toBe("031-390-3678");
+    expect(gunpo.phone).toBe("031-392-3000");
+    expect(regionContactLine(gunpo)).toBe("군포시청 민생경제과 도시농업팀 (031-390-3678)");
+    expect(regionContactNote(gunpo)).toContain("031-390-3675");
+    expect(regionContactOf("군포").departmentPhone).toBe("031-390-3678");
+  });
+
+  it("추가한 시군구 후보는 민원 초안 수신처도 실제 부서·번호로 채운다", () => {
+    expect(buildComplaintDraft(candidate({ sigunguName: "시흥시" })).agency).toBe(
+      "시흥시청 농업기술센터 농업정책과 농지관리팀 (031-310-2312)",
+    );
+    expect(buildComplaintDraft(candidate({ sigunguName: "하남시" })).agency).toBe(
+      "하남시청 식품위생농업과 도시농업팀 (031-790-5292)",
+    );
+    const report = buildFieldReport(candidate({ sigunguName: "군포시" }), {
+      generatedAt: "2026-12-19T02:10:00.000Z",
+    });
+    expect(report.markdown).toContain("- 수신: 군포시청 민생경제과 도시농업팀 (031-390-3678)");
+  });
+
+  it("여주시는 오늘도 누리집이 열리지 않아 폴백을 유지한다", () => {
+    expect(regionContactOf("여주시").matched).toBe(false);
+  });
+});

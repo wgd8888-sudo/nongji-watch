@@ -366,3 +366,85 @@ describe("CSV·Markdown 현장 기록", () => {
     expect(md).not.toContain("| 현장 기록 |");
   });
 });
+
+describe("CSV·Markdown 민원 접수 추적", () => {
+  const complaintRecord = {
+    visitDate: "2026-12-19",
+    parkingCount: null,
+    checkedCount: 0,
+    photoCount: 0,
+    memo: null,
+    updatedAt: "2026-12-19T02:00:00.000Z",
+    complaintStatus: "submitted" as const,
+    complaintRegNo: "1AA-2612-0278776",
+    complaintDate: "2026-12-19",
+  };
+
+  it("민원 기록이 있으면 CSV 뒤에 민원 3열을 더하고, 기존 현장 기록 6열과 41열 기본은 그대로다", () => {
+    const csv = buildCsv([candidate()], {
+      bom: false,
+      records: { "4375025000104120003": complaintRecord },
+    });
+    const lines = csv.split("\r\n");
+    const header = lines[0].split(",");
+    expect(header).toHaveLength(CSV_COLUMNS.length + 6 + 3);
+    expect(header.slice(-9)).toEqual([
+      "현장방문일",
+      "동시주차",
+      "현장체크",
+      "현장사진",
+      "현장메모",
+      "기록저장",
+      "민원상태",
+      "민원접수번호",
+      "민원접수일",
+    ]);
+    expect(lines[1]).toContain("1AA-2612-0278776");
+    expect(lines[1]).toContain("접수완료");
+    expect(lines[1].split(",").slice(-3)).toEqual(["접수완료", "1AA-2612-0278776", "2026-12-19"]);
+
+    const plain = buildCsv([candidate()], { bom: false });
+    expect(plain.split("\r\n")[0]).toBe(CSV_COLUMNS.join(","));
+    const noComplaintRecord = { ...complaintRecord, complaintStatus: undefined, complaintRegNo: undefined, complaintDate: undefined };
+    const noComplaintCsv = buildCsv([candidate()], {
+      bom: false,
+      records: { "4375025000104120003": noComplaintRecord },
+    });
+    expect(noComplaintCsv.split("\r\n")[0].split(",")).toHaveLength(CSV_COLUMNS.length + 6);
+  });
+
+  it("민원 기록이 없으면 CSV 열은 예전 47열 그대로다", () => {
+    const record = {
+      visitDate: "2026-12-04",
+      parkingCount: "6",
+      checkedCount: 5,
+      photoCount: 2,
+      memo: "성토 흔적",
+      updatedAt: "2026-12-10T02:14:00.000Z",
+    };
+    const csv = buildCsv([candidate()], { bom: false, records: { "4375025000104120003": record } });
+    expect(csv.split("\r\n")[0].split(",")).toHaveLength(CSV_COLUMNS.length + 6);
+  });
+
+  it("Markdown 머리말·요약표·상세에 민원 접수 기록을 넣는다", () => {
+    const md = buildMarkdownReport([candidate()], {
+      dataMode: "live",
+      fieldRecords: { "4375025000104120003": complaintRecord },
+    });
+    expect(md).toContain("현장 기록 1건 · 방문 1건 · 민원 접수 1건");
+    expect(md).toContain("방문일·동시 주차·체크·사진 장수·메모·민원 접수는 이 브라우저에 저장된 현장 기록");
+    expect(md).toContain("민원 접수 12-19");
+    expect(md).toContain("- 민원 접수: 접수완료 · 접수일 2026-12-19 · 접수번호 1AA-2612-0278776");
+  });
+
+  it("민원 기록이 없으면 Markdown에 민원 접수 문구가 없다", () => {
+    const md = buildMarkdownReport([candidate()], {
+      dataMode: "live",
+      fieldRecords: {
+        "4375025000104120003": { ...complaintRecord, complaintStatus: undefined, complaintRegNo: undefined, complaintDate: undefined },
+      },
+    });
+    expect(md).not.toContain("- 민원 접수:");
+    expect(md).not.toContain("민원 접수");
+  });
+});

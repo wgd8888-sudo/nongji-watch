@@ -9,6 +9,8 @@
 
 import { FIELD_CHECK_ITEMS_COUNT } from "./field-report";
 import {
+  FIELD_COMPLAINT_STATUS_LABEL,
+  complaintStatusOf,
   fieldNoteSummary,
   fieldNoteUpdatedText,
   fieldPhotosOf,
@@ -23,8 +25,8 @@ export interface VisitBadge {
   text: string;
   /** 좁은 표(목록 행) 표기 — `방문 12-04 · 5/17 · 📷2` */
   short: string;
-  /** 방문 흔적이 있으면 `visited`, 체크만 했으면 `checked` */
-  tone: "visited" | "checked";
+  /** 방문 흔적이 있으면 `visited`, 체크만 했으면 `checked`, 민원 기록만 있으면 `complaint` */
+  tone: "visited" | "checked" | "complaint";
   /** 마우스를 올렸을 때 보여 줄 전체 기록 요약 */
   title: string;
 }
@@ -48,7 +50,11 @@ function shortDate(visitDate: string): string {
  * - 방문일이 없어도 주차·메모·사진만 있으면 지어내지 않고 `방문 기록`으로만 적는다
  */
 export function visitBadgeOf(
-  note: Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "photos" | "updatedAt"> | null | undefined,
+  note:
+    | (Pick<FieldNote, "checkedKeys" | "visitDate" | "parkingCount" | "memo" | "photos" | "updatedAt"> &
+        Partial<Pick<FieldNote, "complaintStatus" | "complaintRegNo" | "complaintDate">>)
+    | null
+    | undefined,
   totalItems: number = FIELD_CHECK_ITEMS_COUNT,
 ): VisitBadge | null {
   if (!note) return null;
@@ -56,7 +62,8 @@ export function visitBadgeOf(
   const checked = note.checkedKeys.length;
   const photos = fieldPhotosOf(note).length;
   const visited = hasVisitRecord(note);
-  if (!visited && checked === 0) return null;
+  const complaint = complaintStatusOf(note);
+  if (!visited && checked === 0 && complaint === "none") return null;
 
   const parts: string[] = [];
   let shortHead: string;
@@ -69,18 +76,28 @@ export function visitBadgeOf(
   }
   if (checked > 0) parts.push(`체크 ${checked}/${total}`);
   if (photos > 0) parts.push(`사진 ${photos}장`);
+  if (complaint !== "none") {
+    const label = `민원 ${FIELD_COMPLAINT_STATUS_LABEL[complaint]}`;
+    const day = note.complaintDate && /^\d{4}-\d{2}-\d{2}$/.test(note.complaintDate.trim()) ? note.complaintDate.trim() : "";
+    parts.push(day ? `${label} ${day}` : label);
+  }
 
   const shortParts: string[] = [];
   if (shortHead) shortParts.push(shortHead);
   if (checked > 0) shortParts.push(`${checked}/${total}`);
   if (photos > 0) shortParts.push(`📷${photos}`);
+  if (complaint !== "none") {
+    const day = note.complaintDate && /^\d{4}-\d{2}-\d{2}$/.test(note.complaintDate.trim()) ? shortDate(note.complaintDate.trim()) : "";
+    shortParts.push(`민원 ${complaint === "completed" ? "완료" : "접수"}${day ? ` ${day}` : ""}`);
+  }
 
   const summary = fieldNoteSummary(note, total);
   const savedAt = fieldNoteUpdatedText(note);
+  const tone: VisitBadge["tone"] = visited ? "visited" : checked > 0 ? "checked" : "complaint";
   return {
     text: parts.join(" · "),
     short: shortParts.join(" · "),
-    tone: visited ? "visited" : "checked",
+    tone,
     title: ['현장 방문 기록 — ', summary, savedAt ? ' · 저장 '+savedAt : '', ' (이 브라우저에만 저장)'].join(''),
   };
 }
@@ -101,6 +118,10 @@ export interface FieldProgress {
   checkedSlots: number;
   /** 방문 기록 후보 비율(0~100, 반올림) */
   percent: number;
+  /** 민원 접수(접수완료 + 처리완료) 기록이 있는 후보 수 */
+  complaints: number;
+  /** 그중 처리완료 후보 수 */
+  complaintCompleted: number;
 }
 
 /**
@@ -118,12 +139,20 @@ export function fieldProgressOf(
   let visited = 0;
   let photos = 0;
   let checkedItems = 0;
+  let complaints = 0;
+  let complaintCompleted = 0;
 
   for (const candidate of list) {
     const note = candidate && typeof candidate.id === "string" ? notes[candidate.id] : undefined;
     if (!note) continue;
-    if (note.checkedKeys.length > 0 || hasVisitRecord(note)) recorded += 1;
-    if (hasVisitRecord(note)) visited += 1;
+    const visit = hasVisitRecord(note);
+    const complaint = complaintStatusOf(note);
+    if (note.checkedKeys.length > 0 || visit || complaint !== "none") recorded += 1;
+    if (visit) visited += 1;
+    if (complaint !== "none") {
+      complaints += 1;
+      if (complaint === "completed") complaintCompleted += 1;
+    }
     checkedItems += note.checkedKeys.length;
     photos += fieldPhotosOf(note).length;
   }
@@ -137,6 +166,8 @@ export function fieldProgressOf(
     checkedItems,
     checkedSlots: size * total,
     percent: size > 0 ? Math.round((visited / size) * 100) : 0,
+    complaints,
+    complaintCompleted,
   };
 }
 
@@ -147,9 +178,17 @@ export function fieldProgressOf(
 export function fieldProgressText(progress: FieldProgress): string | null {
   if (!progress || progress.total <= 0) return null;
   const parts = [`현장 확인 ${progress.visited}/${progress.total}건 (${progress.percent}%)`];
-  if (progress.recorded > progress.visited) parts.push(`체크만 ${progress.recorded - progress.visited}건`);
+  const complaintOnly = progress.recorded - progress.visited;
+  if (complaintOnly > 0) {
+    const checkedOnly = Math.max(0, complaintOnly - (progress.complaints ?? 0));
+    if (checkedOnly > 0) parts.push(`체크만 ${checkedOnly}건`);
+  }
   if (progress.recorded === 0) parts.push("기록 없음");
   if (progress.photos > 0) parts.push(`사진 ${progress.photos}장`);
+  if ((progress.complaints ?? 0) > 0) {
+    parts.push(`민원 접수 ${progress.complaints}건`);
+    if ((progress.complaintCompleted ?? 0) > 0) parts.push(`처리완료 ${progress.complaintCompleted}건`);
+  }
   return parts.join(" · ");
 }
 
